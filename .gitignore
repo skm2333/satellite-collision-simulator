@@ -1,0 +1,34 @@
+# Python runtime and local environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# Generated simulations and per-machine settings
+results/
+ui_scoring_settings.json
+*.log
+
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+.codex/
+.agents/
+
+# Archive / operating-system metadata
+__MACOSX/
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.zip
+
+# Locally captured UI previews
+/*预览.png
