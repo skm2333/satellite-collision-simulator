@@ -12,6 +12,7 @@ dist/
 
 # Generated simulations and per-machine settings
 results/
+validation_results/
 ui_scoring_settings.json
 *.log
 
@@ -32,3 +33,16 @@ Desktop.ini
 
 # Locally captured UI previews
 /*预览.png
+
+# Keep research material locally; publish only the visualization runtime.
+*.md
+!/README.md
+/说明/
+/Satellite_Collision_Package_Python/private/
+/Satellite_Collision_Package_Python/tests/
+/Satellite_Collision_Package_Python/run_demo.py
+/Satellite_Collision_Package_Python/run_collision_demo.py
+/Satellite_Collision_Package_Python/verify_package.py
+/Satellite_Collision_Package_Python/validate_simulator.py
+/Satellite_Collision_Package_Python/sampling.py
+/Satellite_Collision_Package_Python/pyproject.toml

@@ -6,7 +6,38 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 from scipy.spatial.transform import Rotation
 
-from visualization import animation_indices, contact_components, events
+from visualization import animation_indices, contact_components, events, sampling_indices
+
+
+def replay_series(data):
+    """Recorded instantaneous signals; retain extrema without extrapolating missing tails."""
+    panels = []
+    for source, field, title, unit, color in (
+        ("contact", "NormalForceMagnitude_N", "法向力", "N", "#2563eb"),
+        ("contact", "TangentDisplacement_mm", "切向位移（T₁）", "mm", "#d97706"),
+        ("attitude", "Yaw_deg", "偏航角", "°", "#7c3aed"),
+        ("contact", "NormalDeformation_mm", "压缩量", "mm", "#059669"),
+    ):
+        panel = dict(field=field, title=title, unit=unit, color=color, time=[], values=[])
+        frame = data.get(source)
+        if frame is not None and {field, "TimeGlobal_s"}.issubset(frame.columns):
+            time = frame["TimeGlobal_s"].to_numpy(dtype=float)
+            values = frame[field].to_numpy(dtype=float)
+            valid = np.isfinite(time)
+            time, values = time[valid], values[valid]
+            order = np.argsort(time, kind="stable")
+            time, values = time[order], values[order]
+            if field == "NormalDeformation_mm":
+                values = np.maximum(values, 0)
+            # Keep gaps explicit rather than connecting across invalid records.
+            selected = sampling_indices(time, [values], max_buckets=300)
+            gaps = np.flatnonzero(~np.isfinite(values))
+            selected = np.unique(np.r_[selected, gaps, np.maximum(gaps-1, 0),
+                                       np.minimum(gaps+1, len(time)-1)])
+            panel.update(time=time[selected].tolist(),
+                         values=[float(v) if np.isfinite(v) else None for v in values[selected]])
+        panels.append(panel)
+    return panels
 
 
 def peak_markers(data):
@@ -242,12 +273,13 @@ def replay_figure(motion, record, focus="full", rotation_gain=1):
     return figure, metadata
 
 
-def replay_html(motion, record, focus="full", rotation_gain=1):
+def replay_html(motion, record, focus="full", rotation_gain=1, history=None):
     figure, metadata = replay_figure(motion, record, focus, rotation_gain)
     start, end = metadata[0]["time"], metadata[-1]["time"]
     jumps = [{"label": label, "index": int(np.argmin([abs(m["time"] - t) for m in metadata]))}
              for label, t, _ in replay_events(record) if t is not None and start <= t <= end]
-    payload = json.dumps(dict(frames=metadata, jumps=jumps, speed=4 if focus == "full" else 1), allow_nan=False)
+    payload = json.dumps(dict(frames=metadata, jumps=jumps, speed=4 if focus == "full" else 1,
+                              series=replay_series(history) if history is not None else []), allow_nan=False)
     controls = """<style>
     body{margin:0;font:14px system-ui,'Microsoft YaHei',sans-serif;color:#172b4d;background:#fff}
     .bar,.status{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;background:#f1f5f9;border-radius:10px}
@@ -256,6 +288,10 @@ def replay_html(motion, record, focus="full", rotation_gain=1):
     #play{background:#2563eb;color:white;border-color:#2563eb} #status{font-weight:600}
     .readout{padding:8px 12px;font-size:12px;line-height:1.8;color:#475569;font-variant-numeric:tabular-nums}
     .timeline{display:flex;align-items:center;gap:8px;padding:4px 14px 10px}input[type=range]{flex:1;min-width:60px;accent-color:#2563eb}
+    .replay-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+    .replay-grid>div{min-width:0}#live-curves{height:510px}
+    .curve-note{font-size:12px;color:#475569;padding:6px 12px;line-height:1.6}
+    @media(max-width:950px){.replay-grid{grid-template-columns:minmax(0,1fr)}}
     </style><div class="bar">
     <button id="play">播放</button><button id="pause">暂停</button><button id="restart">重播</button>
     <button id="prev" aria-label="上一帧">◀ 帧</button><button id="next" aria-label="下一帧">帧 ▶</button>
@@ -265,6 +301,41 @@ def replay_html(motion, record, focus="full", rotation_gain=1):
     script = r"""
     const data=PAYLOAD, gd=document.getElementById('{plot_id}');
     const $=id=>document.getElementById(id), frames=data.frames;
+    let curves=null, curveLayout=null;
+    // One clock drives both the pose and all four instantaneous histories.
+    function upperBound(a,t){let lo=0,hi=a.length;while(lo<hi){const m=(lo+hi)>>1;if(a[m]<=t)lo=m+1;else hi=m;}return lo;}
+    if(data.series.length){
+      const grid=document.createElement('div');grid.className='replay-grid';gd.parentNode.insertBefore(grid,gd);grid.append(gd);
+      const side=document.createElement('div');grid.append(side);
+      curves=document.createElement('div');curves.id='live-curves';side.append(curves);
+      const note=document.createElement('div');note.className='curve-note';
+      note.textContent='曲线随动画时间逐步展开，圆点为最近已记录值，虚线为播放时刻。切向位移为带符号的 T₁ 分量；压缩量取非负值。各图仅展示已有时程，接触记录结束后不外推。';side.append(note);
+      curveLayout={height:510,margin:{l:55,r:18,t:65,b:40},paper_bgcolor:'#fff',plot_bgcolor:'#fff',
+        font:{family:'system-ui, Microsoft YaHei',size:10,color:'#334155'},showlegend:false,annotations:[],shapes:[]};
+      data.series.forEach((s,i)=>{
+        const col=i%2,row=Math.floor(i/2),suffix=i?String(i+1):'',xd=col?[.60,1]:[0,.40],yd=row?[0,.36]:[.64,1];
+        const finite=s.values.filter(v=>v!==null),low=finite.length?Math.min(0,...finite):0,high=finite.length?Math.max(0,...finite):1,pad=Math.max((high-low)*.10,.001);
+        curveLayout['xaxis'+suffix]={domain:xd,anchor:'y'+suffix,range:s.time.length?[s.time[0],Math.max(s.time.at(-1),s.time[0]+.001)]:[frames[0].time,frames.at(-1).time],title:{text:'时间（s）'},gridcolor:'#e2e8f0',zeroline:false};
+        curveLayout['yaxis'+suffix]={domain:yd,anchor:'x'+suffix,range:[low-pad,high+pad],title:{text:s.unit},gridcolor:'#e2e8f0',zerolinecolor:'#cbd5e1'};
+        curveLayout.annotations.push({xref:'paper',yref:'paper',x:xd[0],y:yd[1],xanchor:'left',yanchor:'bottom',yshift:8,showarrow:false,
+          text:'<b>'+s.title+'</b><br>'+s.field+(s.time.length?'':'<br>缺少时程数据'),font:{size:11}});
+      });
+      Plotly.Plots.resize(gd);
+    }
+    async function drawCurves(t){
+      if(!curves)return;
+      const traces=[],shapes=[];
+      data.series.forEach((s,i)=>{
+        const count=upperBound(s.time,t),suffix=i?String(i+1):'',axis={xaxis:'x'+suffix,yaxis:'y'+suffix};
+        traces.push({...axis,x:s.time.slice(0,count),y:s.values.slice(0,count),mode:'lines',type:'scatter',connectgaps:false,
+          line:{color:s.color,width:2},name:s.title,hovertemplate:'%{x:.4f} s<br>%{y:.5g} '+s.unit+'<extra>'+s.field+'</extra>'});
+        const active=count>0&&t<=s.time.at(-1)&&s.values[count-1]!==null;
+        traces.push({...axis,x:active?[s.time[count-1]]:[],y:active?[s.values[count-1]]:[],mode:'markers',type:'scatter',
+          marker:{color:s.color,size:7},hoverinfo:'skip'});
+        if(s.time.length&&t>=s.time[0]&&t<=s.time.at(-1))shapes.push({type:'line',xref:'x'+suffix,yref:'y'+suffix+' domain',x0:t,x1:t,y0:0,y1:1,line:{color:'#ef4444',width:1,dash:'dot'}});
+      });
+      await Plotly.react(curves,traces,{...curveLayout,shapes},{displayModeBar:false,responsive:true});
+    }
     let index=0, playing=false, timer=null, ticket=0, chain=Promise.resolve();
     $('seek').max=frames.length-1;
     $('begin').textContent=frames[0].time.toFixed(3)+' s';
@@ -281,7 +352,7 @@ def replay_html(motion, record, focus="full", rotation_gain=1):
     function show(n,token){chain=chain.catch(()=>{}).then(async()=>{
       if(token!==ticket)return;
       await Plotly.animate(gd,[String(n)],{mode:'immediate',frame:{duration:0,redraw:true},transition:{duration:0}});
-      if(token===ticket){index=n;readout();}
+      if(token===ticket){await drawCurves(frames[n].time);index=n;readout();}
     });return chain;}
     function seek(n){stop();show(Math.max(0,Math.min(frames.length-1,n)),ticket);}
     async function advance(token){
@@ -297,7 +368,7 @@ def replay_html(motion, record, focus="full", rotation_gain=1):
     $('prev').onclick=()=>seek(index-1);$('next').onclick=()=>seek(index+1);$('seek').oninput=()=>seek(Number($('seek').value));
     $('speed').onchange=()=>{if(playing)play();};
     for(const jump of data.jumps){const button=document.createElement('button');button.textContent=jump.label;button.onclick=()=>seek(jump.index);$('jumps').append(button);}
-    readout();
+    readout();chain=drawCurves(frames[0].time);
     """.replace("PAYLOAD", payload)
     plot = figure.to_html(include_plotlyjs=True, full_html=False, auto_play=False, post_script=script,
                           config={"displaylogo": False, "responsive": True, "scrollZoom": False})

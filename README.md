@@ -1,29 +1,31 @@
-# 两星碰撞仿真与可视化
+# 打开卫星碰撞可视化界面
 
-本项目模拟两颗刚体卫星的接触碰撞、捕获、柔性连接及刚性化后的姿态控制，并提供 Streamlit 可视化界面。
+本仓库包含运行可视化网页所需的代码。建议使用 **Python 3.13（64 位）**，以下命令适用于 Windows PowerShell。
 
-## 项目内容
+## 首次运行
 
-- `Satellite_Collision_Package_Python/`：仿真程序、网页、参数评价接口与测试。
-- `说明/`：惯量问题修复说明、验证结果和阶段工作汇报。
-- [网页使用指南](网页使用与本地运行指南.md)：页面功能与本地运行说明。
-- [模型与接口说明](Satellite_Collision_Package_Python/README.md)：Python API、动画及输出说明。
-
-## 可视化功能
-
-- 编辑八项主要输入，查看中文名称与对应代码变量。
-- 运行单工况或单变量多工况仿真，查看四项关键输出及其他指标。
-- 播放全过程运动动画和三维碰撞细节动画，支持时间拖动、逐帧播放、速度调整及峰值跳转。
-- 查看关键输出随时间变化的曲线，配置评分标准并比较历史结果。
-
-球形星体及接触界面用于示意；实际碰撞计算采用刚体动力学和指定接触点模型。
-
-## 验证
-
-在 `Satellite_Collision_Package_Python` 目录运行：
+下载并解压仓库，或克隆仓库。在包含本文件和 `requirements.txt` 的文件夹中打开终端，依次执行：
 
 ```powershell
-python -m unittest discover -s tests
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+cd Satellite_Collision_Package_Python
+..\.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
-仿真生成的 `results/`、本机评分设置、缓存、虚拟环境及压缩包不纳入版本管理，已有数据继续保留在本机。
+浏览器打开 [http://localhost:8501](http://localhost:8501)。首次安装需要联网，运行期间保持终端开启。
+
+## 以后打开
+
+在仓库根目录打开终端，执行：
+
+```powershell
+cd Satellite_Collision_Package_Python
+..\.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+在网页左侧设置输入并点击“开始仿真”，即可查看动画、同步曲线和评价结果。“历史结果”可以查看本机保存的工况。
+
+仿真数据自动保存在 `Satellite_Collision_Package_Python/results/`，评分设置保存在同目录的 `ui_scoring_settings.json`；二者均不上传 GitHub。首次下载没有历史数据，需要先运行一次仿真。
+
+按 `Ctrl+C` 停止服务。如果 8501 端口被占用，在启动命令末尾添加 `--server.port 8502`，再打开 [http://localhost:8502](http://localhost:8502)。

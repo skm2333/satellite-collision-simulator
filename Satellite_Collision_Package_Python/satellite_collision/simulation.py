@@ -128,7 +128,8 @@ def _contact(x: np.ndarray, p: Parameters, attached: bool) -> Contact:
         signed = float(force @ normal)
         tangent = force - signed * normal
         return Contact(force, normal, signed, abs(signed), tangent, np.linalg.norm(tangent), penetration, gap, v_rel, v_normal, v_tangent, True)
-    if penetration <= 0:
+    outside = p.contact_radius is not None and np.linalg.norm(offset - gap * normal) > p.contact_radius
+    if penetration <= 0 or outside:
         return Contact(np.zeros(3), normal, 0.0, 0.0, np.zeros(3), 0.0, penetration, gap, v_rel, v_normal, v_tangent, False)
     closing = max(-v_normal, 0.0)
     elastic = p.normal_stiffness * penetration ** p.normal_exponent
@@ -190,7 +191,7 @@ def _capture_event(_: float, x: np.ndarray, p: Parameters) -> float:
     return max(np.linalg.norm(contact.v_rel) - p.capture_velocity, p.capture_penetration - contact.penetration, tangential_offset - p.capture_offset)
 
 
-ENGINE_VERSION = "composite-inertia-fix-2026-09-28"
+ENGINE_VERSION = "scheduled-contact-patch-2026-10-21"
 
 
 def _validate_composite_inertia(inertia: np.ndarray) -> np.ndarray:

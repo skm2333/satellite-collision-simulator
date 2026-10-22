@@ -149,30 +149,6 @@ def history_figures(data, record):
 
     contact, attitude = (data.get(key) for key in ("contact", "attitude"))
 
-    def running_peak(values, mask):
-        values = np.asarray(values, dtype=float).reshape(-1)
-        valid = np.asarray(mask, dtype=bool) & np.isfinite(values)
-        peak = np.maximum.accumulate(np.where(valid, np.abs(values), -np.inf))
-        return np.where(np.isfinite(peak), peak, np.nan)
-
-    def flag(frame, key):
-        # CSVs may carry booleans as strings; bool("False") would be incorrect.
-        return frame[key].astype(str).str.lower().isin(["true", "1", "1.0"]).to_numpy()
-
-    if contact is not None and {"Impact", "NormalForceMagnitude_N"}.issubset(contact.columns):
-        panel(contact, ["NormalForceMagnitude_N"], "峰值法向碰撞力（截至当前时刻）", "N",
-              lambda v: running_peak(v, flag(contact, "Impact")), "objective_peak_normal_force")
-        if not record.get("captured"):
-            notes.append("未捕获工况的 objective_peak_normal_force 最终目标值为惩罚值 1e6；曲线仅展示实际碰撞力累计峰值，不把惩罚值画成物理力。")
-    else:
-        notes.append("峰值法向碰撞力：旧记录缺少 Impact 或 NormalForceMagnitude_N。")
-    if contact is not None and "ContactActive" in contact:
-        panel(contact, ["TangentDisplacement_mm"], "最大切向位移（截至当前时刻）", "mm",
-              lambda v: running_peak(v, flag(contact, "ContactActive")), "max_tangent_displacement_mm")
-    else:
-        notes.append("最大切向位移：旧记录缺少 ContactActive。")
-    panel(attitude, ["Yaw_deg"], "最大偏航角（截至当前时刻）", "°",
-          lambda v: running_peak(v, np.ones(len(v), dtype=bool)), "max_yaw_deg")
     panel(contact, ["NormalForceMagnitude_N"], "法向力幅值", "N")
     panel(contact, ["TangentForceMagnitude_N"], "切向力幅值", "N")
     panel(contact, ["NormalDeformation_mm"], "压缩量", "mm", lambda v: np.maximum(v, 0))

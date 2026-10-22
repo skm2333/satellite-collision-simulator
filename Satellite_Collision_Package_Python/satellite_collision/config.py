@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from numbers import Real
 
 import numpy as np
 
@@ -47,7 +48,13 @@ class CollisionConfig:
     tangent_stiffness_npm: float = 30000.0
     tangent_damping_nspm: float = 850.0
     friction_coefficient: float = 0.35
-    device_stroke_m: float = 0.12
+    device_stroke_m: float = 0.15
+    # A local circular contact patch, not a complete satellite hull model.
+    # None retains the original infinite tangent-plane approximation.
+    contact_radius_m: float | None = None
+    # Preserve the original prescribed merge time. Conditional locking is a
+    # deferred proposal, not a supported runtime mode.
+    rigidization_mode: str = "scheduled"
     capture_penetration_m: float = 0.002
     capture_speed_mps: float = 0.045
     capture_offset_m: float = 0.008
@@ -56,18 +63,42 @@ class CollisionConfig:
     absolute_tolerance: float = 1e-9
 
     def validate(self) -> None:
+        def finite(value):
+            return isinstance(value, Real) and np.isfinite(value)
+
         positive = (
             self.relative_speed_mps, self.target_mass_kg, self.robot_mass_kg,
             self.initial_gap_m, self.contact_end_s, self.total_end_s,
             self.normal_stiffness, self.normal_exponent, self.device_stroke_m,
             self.capture_penetration_m, self.capture_speed_mps, self.capture_offset_m,
             self.max_step_s, self.relative_tolerance, self.absolute_tolerance,
+            self.current_bandwidth_radps, self.wheel_max_current_a,
+            self.wheel_max_speed_rpm,
         )
-        if any(value <= 0 for value in positive):
+        if any(not finite(value) or value <= 0 for value in positive):
             raise ValueError("All physical durations, masses, and thresholds must be positive.")
+        nonnegative = (self.device_stiffness_npm, self.device_damping_nspm,
+                       self.normal_damping, self.tangent_stiffness_npm,
+                       self.tangent_damping_nspm, self.friction_coefficient,
+                       self.attitude_bandwidth_radps, self.rate_bandwidth_radps,
+                       self.wheel_max_torque_nm)
+        if any(not finite(v) or v < 0 for v in nonnegative):
+            raise ValueError("Stiffness, damping, friction and control gains must be finite and nonnegative.")
+        for name in ("target_point_m", "robot_point_m", "target_velocity_mps",
+                     "target_rate_degps", "robot_rate_degps"):
+            value = np.asarray(getattr(self, name), dtype=float)
+            if value.shape != (3,) or not np.isfinite(value).all():
+                raise ValueError(f"{name} must contain three finite components.")
+        if self.rigidization_mode != "scheduled":
+            raise ValueError("Only rigidization_mode='scheduled' is supported; conditional locking is deferred.")
+        if self.contact_radius_m is not None:
+            if not finite(self.contact_radius_m) or self.contact_radius_m <= 0:
+                raise ValueError("contact_radius_m must be positive or None.")
+            if self.capture_offset_m > self.contact_radius_m:
+                raise ValueError("Capture offset must fit inside the contact patch.")
         if self.total_end_s <= self.contact_end_s:
             raise ValueError("total_end_s must be greater than contact_end_s.")
-        if abs(self.angle_deg) >= 90:
+        if not finite(self.angle_deg) or abs(self.angle_deg) >= 90:
             raise ValueError("angle_deg must be between -90 and 90 degrees.")
         if self.inertia_mode not in {"scale", "manual"}:
             raise ValueError("inertia_mode must be 'scale' or 'manual'.")
@@ -91,6 +122,7 @@ class Parameters:
     device_stiffness: float
     device_damping: float
     device_stroke: float
+    contact_radius: float | None
     normal_stiffness: float
     normal_exponent: float
     normal_damping: float
@@ -134,7 +166,7 @@ def build_parameters(config: CollisionConfig) -> tuple[Parameters, Control]:
         robot_inertia = robot_inertia * (config.robot_mass_kg / 10.0)
         target_inertia = target_inertia * (config.target_mass_kg / 1000.0)
     for inertia in (robot_inertia, target_inertia):
-        if inertia.shape != (3, 3) or not np.allclose(inertia, inertia.T):
+        if inertia.shape != (3, 3) or not np.isfinite(inertia).all() or not np.allclose(inertia, inertia.T):
             raise ValueError("Inertia matrices must be symmetric 3 by 3 matrices.")
         if np.any(np.linalg.eigvalsh(inertia) <= 0):
             raise ValueError("Inertia matrices must be positive definite.")
@@ -161,6 +193,7 @@ def build_parameters(config: CollisionConfig) -> tuple[Parameters, Control]:
         device_stiffness=config.device_stiffness_npm,
         device_damping=config.device_damping_nspm,
         device_stroke=config.device_stroke_m,
+        contact_radius=config.contact_radius_m,
         normal_stiffness=config.normal_stiffness,
         normal_exponent=config.normal_exponent,
         normal_damping=config.normal_damping,

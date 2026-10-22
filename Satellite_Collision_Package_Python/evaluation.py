@@ -97,7 +97,7 @@ def validate_profile(profile):
         problems.append(f"权重合计必须为 100%，当前为 {sum(weights):g}%。")
     contact, total = number(profile.get("contact_end_s")), number(profile.get("total_end_s"))
     if contact is None or total is None or not 0 < contact < total:
-        problems.append("观察时长应满足：0 < 刚性化时刻 < 总时长。")
+        problems.append("观察时长应满足：0 < 指定合并时刻 < 总时长。")
     return problems
 
 
@@ -167,7 +167,12 @@ def extract_record(inputs, summary, contact, attitude, wheel, run_id):
     ends = [attempt(label, lambda frame=frame: end_time(frame))
             for label, frame in zip(("接触时程", "姿态时程", "飞轮时程"), (contact, attitude, wheel))]
     contact_end, total_end = number(config.get("contact_end_s")), number(config.get("total_end_s"))
-    expected = [contact_end, total_end if captured else contact_end, total_end if captured else contact_end]
+    # Read-only compatibility for previously saved conditional-locking runs.
+    # The current simulator supports only the original scheduled merge.
+    settled = config.get("rigidization_mode") == "settled"
+    rigid = number(summary.get("RigidizationGlobal_s"))
+    expected = ([rigid if rigid is not None else total_end, total_end, total_end] if settled
+                else [contact_end, total_end if captured else contact_end, total_end if captured else contact_end])
     if any(a is None or b is None or not np.isclose(a, b, rtol=1e-7, atol=1e-7) for a, b in zip(ends, expected)):
         issues.append("仿真未达到配置时长，或缺少时长信息")
 
@@ -199,7 +204,10 @@ def extract_record(inputs, summary, contact, attitude, wheel, run_id):
         metrics[key] = attempt(key, lambda prefix=prefix, unit=unit: float(np.abs(matrix(wheel, [f"{prefix}{axis}_{unit}" for axis in "XYZ"])).max()))
     first, capture, rigid = (number(summary.get(k)) for k in ("FirstContactGlobal_s", "CaptureGlobal_s", "RigidizationGlobal_s"))
     if captured:
-        if first is None or capture is None or rigid is None or not (0 <= first <= capture <= rigid) or contact_end is None or not np.isclose(rigid, contact_end):
+        valid_capture = first is not None and capture is not None and 0 <= first <= capture <= (ends[0] or 0)
+        valid_merge = ((rigid is None or (capture is not None and contact_end is not None and rigid >= max(capture, contact_end) - 1e-7)) if settled
+                       else (rigid is not None and capture is not None and contact_end is not None and capture <= rigid and np.isclose(rigid, contact_end)))
+        if not valid_capture or not valid_merge:
             issues.append("捕获事件或刚性化时刻无效")
         else:
             metrics["delay"] = capture - first
@@ -220,9 +228,10 @@ def extract_record(inputs, summary, contact, attitude, wheel, run_id):
             bo_summary["MaxAbsTangentDisplacement_mm"] = np.nan
     if "MaxAbsYaw_deg" not in bo_summary:
         bo_summary["MaxAbsYaw_deg"] = attitude["Yaw_deg"].abs().max() if "Yaw_deg" in attitude else np.nan
-    return clean({"id": run_id, "inputs": config, "captured": captured, "metrics": metrics,
+    return clean({"id": run_id, "inputs": config, "captured": captured, "rigidized": rigid is not None, "metrics": metrics,
                   "objective_outputs": objective_outputs(bo_summary, captured),
-                  "limits": limits, "issues": issues, "contact_end_s": ends[0], "total_end_s": ends[1],
+                  "limits": limits, "issues": issues, "contact_end_s": contact_end if settled else ends[0],
+                  "contact_data_end_s": ends[0], "total_end_s": ends[1],
                   "rigidization_s": rigid, "first_contact_s": first, "capture_s": capture})
 
 
@@ -244,6 +253,8 @@ def evaluate(record, profile):
         return stop("评价无效", record["issues"])
     if not record["captured"]:
         return stop("不可行", ["捕获失败，不参加成功工况排名。"])
+    if record.get("rigidized") is False:
+        return stop("未完成锁定", ["已捕获，但未完成刚体合并；保留柔性阶段结果，不参加完整三阶段任务排名。"])
     missing = [label for k, label, *_ in METRICS if number(values.get(k)) is None]
     if record["issues"] or missing:
         return stop("评价无效", record["issues"] + (["缺少指标：" + "、".join(missing)] if missing else []))

@@ -17,7 +17,7 @@ MODEL_INPUT_LABELS = {
     "wheel_max_torque_nm": "飞轮最大力矩（N·m）",
     "wheel_max_current_a": "飞轮最大电流（A）",
     "wheel_max_speed_rpm": "飞轮最大转速（rpm）",
-    "contact_end_s": "接触及柔性连接阶段结束时刻（s）",
+    "contact_end_s": "捕获后定时合并时刻（s）",
     "total_end_s": "仿真总时长（s）",
     "normal_stiffness": "非线性法向接触刚度系数",
     "normal_exponent": "法向接触变形指数",
@@ -32,6 +32,8 @@ MODEL_INPUT_LABELS = {
     "max_step_s": "积分最大步长（s）",
     "relative_tolerance": "积分相对误差容限",
     "absolute_tolerance": "积分绝对误差容限",
+    "contact_radius_m": "局部接触区域半径（m；空值为无限平面）",
+    "rigidization_mode": "刚体合并方式（scheduled：按设定时刻合并）",
 }
 
 SUMMARY_LABELS = {

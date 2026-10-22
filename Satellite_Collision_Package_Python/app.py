@@ -36,7 +36,12 @@ if st.session_state.get("page") not in (None, "仿真与结果", "评分设置",
     st.session_state.page = "历史结果"
 page = st.sidebar.radio("界面", ["仿真与结果", "评分设置", "历史结果"], key="page")
 st.sidebar.caption(f"当前评分标准：{profile_id(profile)}")
-st.sidebar.caption(f"当前仿真内核：组合体惯量修复版 · {ENGINE_VERSION}")
+st.sidebar.caption(f"当前仿真内核：定时合并版 · {ENGINE_VERSION}")
+
+ADVANCED_INPUTS = (
+    "device_stroke_m",
+    "contact_radius_m", "capture_speed_mps", "capture_offset_m",
+)
 
 
 def fmt(value, digits=5):
@@ -56,7 +61,7 @@ def render_standard(current):
                      "零分边界 b": fmt(rule["b"]) if rule["b"] is not None else "待标定",
                      "额外允许上限": fmt(rule["limit"]) if rule["limit"] is not None else "未设置"})
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-    st.caption(f"统一观察时长：接触/柔性阶段 {current['contact_end_s']:g} s，总时长 {current['total_end_s']:g} s。姿态偏离相对初始姿态；末端角速度取该总时长末端的模长。")
+    st.caption(f"统一观察设置：已捕获工况在 {current['contact_end_s']:g} s 定时合并，总时长 {current['total_end_s']:g} s。姿态偏离相对初始姿态，末端角速度取总时长末端的模长。")
     st.caption("飞轮转速、电流先除以本工况额定限值，换算成百分比再评分；行程和执行器上限始终检查。超限判定使用 0.001% 相对数值容差（绝对下限 1e-8），达到电流限值不等于超限。")
     st.caption("捕获失败不参加排名；缺失、非有限数据或仿真未完成时评价无效；时长不一致时不参与当前评分。8 mm 捕获偏移阈值和 2 mm 最小压入量不作为全过程上限。")
     st.info("这是一套待工程标定的评价方法。未填写的结构/姿态允许上限不作合格承诺；即使有分数，也仅表示满足已配置约束后的相对任务表现。")
@@ -68,9 +73,9 @@ def cached_visual_data(case_dir, fingerprint):
 
 
 @st.cache_data(show_spinner=False, max_entries=6)
-def cached_animation(motion, record, focus, rotation_gain=1):
-    """Sphere and three-dimensional contact-interface replay, revision 5: extended replay with exact peak events."""
-    return replay_html(motion, record, focus, rotation_gain)
+def cached_animation(motion, record, focus, rotation_gain=1, history=None):
+    """Revision 6: pose and instantaneous curves share one playback clock."""
+    return replay_html(motion, record, focus, rotation_gain, history=history)
 
 
 def render_visuals(record, scope):
@@ -84,8 +89,10 @@ def render_visuals(record, scope):
     if "motion" in data:
         motion = data["motion"]
         record = dict(record, replay_peak_events=peak_markers(data))
+        history = {key: data[key] for key in ("contact", "attitude") if key in data}
         st.caption(f"从接触前到仿真结束：{motion['time'][0]:g}–{motion['time'][-1]:g} s。蓝色球为目标星，橙色球为机器人星（外形示意）；Pₜ、Pᵣ 是两星指定接触点。")
-        st.iframe(cached_animation(motion, record, "full"), height=680)
+        st.caption("动画旁的四图与播放、暂停、逐帧和时间拖动同步：法向力、切向位移、偏航角、压缩量。窄屏时曲线显示在动画下方。")
+        st.iframe(cached_animation(motion, record, "full", history=history), height="content")
         expected_end = number(record.get("total_end_s"))
         if expected_end is not None and motion["time"][-1] < expected_end - 1e-6:
             st.info(f"该历史工况只保存到 {motion['time'][-1]:g} s（未捕获工况可能在接触阶段结束），无法展示缺失的后续运动；没有外推或伪造到 {expected_end:g} s。")
@@ -98,7 +105,7 @@ def render_visuals(record, scope):
                                 format_func=lambda value: f"×{value}" + ("（真实转角）" if value == 1 else "（仅姿态示意放大）"),
                                 key=f"rotation_gain_{scope}_{record['id']}")
             st.caption(f"接触前至记录结束 {motion['time'][-1]:g} s；覆盖碰撞、柔性连接和后续姿态运动。可直接跳到最大压缩、最大切向错位、最大偏航等峰值时刻。")
-            st.iframe(cached_animation(motion, record, "collision", gain), height=760)
+            st.iframe(cached_animation(motion, record, "collision", gain, history=history), height="content")
             st.markdown("**碰撞细节动画说明**")
             st.markdown("左侧为可拖动旋转的三维接触点特写，以目标点 Pₜ 为原点，三个轴分别为法向 N、第一切向 T₁、第二切向 T₂，单位均为毫米。蓝色半透明面表示目标侧参考界面，橙色面随机器人点 Pᵣ 的真实三维位移移动；粗紫线为本段完整三维相对轨迹，彩色点表示当前时刻。目标接触点随星体平移和转动，左图跟随该点且坐标轴随目标星旋转，所以目标点始终显示在原点。负法向间隙时，红色体积表示等效压入量，不代表真实外壳穿透或变形。参考面始终与局部切平面平行，大小仅为示意。三个轴独立定标，视觉比例不等于真实几何比例；坐标与读数仍为真实毫米值。若没有第二切向运动，T₂ 保持为零。右侧独立展示两星旋转，倍数仅作用于右侧姿态示意。刚性化后左侧相对位置保持固定，右侧星体仍可整体转动。扩展回放默认 1×，可切换 0.05× 慢放碰撞瞬间，或直接跳转到各峰值。")
         else:
@@ -106,7 +113,7 @@ def render_visuals(record, scope):
     else:
         st.info("这条历史记录未保存位置与姿态，无法回放动画；复用输入重新仿真后可查看。")
     st.subheader("关键输出随时间变化")
-    st.caption("前三图为截至当前时刻的累计峰值／最大绝对值，末值对应关键输出；切向最大值沿用 evaluate 的第一切向投影。其余曲线为瞬时量，均标注英文变量名。接触量显示到接触时程结束，姿态和角速度显示到仿真结束。")
+    st.caption("下方展示完整的瞬时量曲线，均标注英文变量名。接触量显示到接触时程结束，姿态和角速度显示到仿真结束。峰值法向碰撞力、最大切向位移和最大偏航角仅保留结果数值，不再绘制曲线。")
     outputs = record.get("objective_outputs", {})
     st.dataframe(pd.DataFrame([{"关键输出": label, "英文变量名": key, "最终值": fmt(outputs.get(key)), "单位": unit}
                               for key, (label, unit) in KEY_OUTPUTS.items() if key != "captured"]),
@@ -175,6 +182,8 @@ def render_result(record, current, show_standard=True, show_visuals=True, scope=
         st.dataframe(pd.DataFrame([{"中文名称": SUMMARY_LABELS.get(key, "历史扩展字段"), "代码变量": key, "值": str(value)}
                                   for key, value in record.get("summary", {}).items()]),
                      hide_index=True, width="stretch")
+    if record.get("inputs", {}).get("rigidization_mode") == "settled":
+        st.info("此历史记录采用稳定条件判定。当前程序已恢复捕获后定时合并；复用输入重新仿真时使用当前规则。")
     current_ratio = outcome["values"].get("current")
     if current_ratio is not None and current_ratio >= 99.9:
         st.warning("峰值电流已接近额定限值，电流余量较小；峰值本身不能说明饱和持续时间。")
@@ -187,6 +196,11 @@ def render_result(record, current, show_standard=True, show_visuals=True, scope=
 
 def restore_inputs(record):
     st.session_state.input_draft = {key: record["inputs"][key] for key in INPUTS}
+    st.session_state.advanced_draft = {key: record["inputs"].get(key, getattr(CollisionConfig(), key)) for key in ADVANCED_INPUTS}
+    st.session_state.rigidization_mode = "scheduled"
+    st.session_state.pop("model_parameter_table", None)
+    st.session_state.pop("model_parameter_table_scheduled", None)
+    st.session_state.pop("model_parameter_table_contact", None)
     for key in INPUTS:
         value = record["inputs"][key]
         if key.endswith("point_m"):
@@ -229,8 +243,8 @@ def input_panel():
             help_text = [
                 "沿惯性 +x 方向的初始相对接近速度；接触点速度还受初始角速度和接触力臂影响。",
                 "0° 对应目标星本体系 −x，法线在 x–y 平面内倾斜。",
-                "捕获前后使用同一机构刚度。",
-                "捕获前后使用同一机构阻尼。",
+                "沿用原模型：碰撞缓冲与捕获后的柔性附着使用同一刚度参数。",
+                "沿用原模型：碰撞缓冲与捕获后的柔性附着使用同一阻尼参数。",
                 "被捕获卫星的质量，默认转动惯量随质量同比缩放。",
                 "主动捕获卫星的质量，默认转动惯量随质量同比缩放。",
             ]
@@ -253,6 +267,18 @@ def input_panel():
                     st.session_state.setdefault(widget_key, float(default))
                     components.append(col.number_input(f"{axis} 分量（m）", step=0.01, format="%.4f", key=widget_key))
                 values[key] = tuple(components)
+            with st.expander("接触与捕获参数"):
+                values["rigidization_mode"] = "scheduled"
+                st.caption(f"已捕获工况在 {profile['contact_end_s']:g} s 定时合并为刚体；合并时刻在评分设置中调整。")
+                advanced = st.session_state.get("advanced_draft", {})
+                table = pd.DataFrame([{"参数": MODEL_INPUT_LABELS[key], "字段": key,
+                                       "值": advanced.get(key, getattr(defaults, key))} for key in ADVANCED_INPUTS])
+                edited = st.data_editor(table, hide_index=True, disabled=["参数", "字段"],
+                                        key="model_parameter_table_contact", width="stretch")
+                for row in edited.to_dict("records"):
+                    values[row["字段"]] = None if pd.isna(row["值"]) else float(row["值"])
+                st.caption("双击数值修改。接触区域半径留空时使用原局部无限平面；其余数值必须填写。捕获条件与定时合并是两件事，未捕获工况不进入合并刚体阶段。")
+                st.caption("原有切向偏移阈值决定能否捕获；可选接触区域半径决定捕获前是否产生接触力，两者作用不同。")
             with st.expander("其余模型输入（完整参数）"):
                 all_inputs = asdict(defaults)
                 all_inputs.update(values, contact_end_s=profile["contact_end_s"], total_end_s=profile["total_end_s"])
@@ -272,9 +298,10 @@ def input_panel():
                 sweep_text = st.text_area("输入该变量的多组数值", key=widget_key, height=100,
                                           help="例如 0.05, 0.10, 0.15；每批 2～30 组，支持中英文逗号、空格、分号或换行。")
                 st.caption("这些值替换上方对应的单值；其余输入固定。接触点需选择一个分量作为横轴。")
-            st.caption(f"接触/柔性阶段 {profile['contact_end_s']:g} s；总时长 {profile['total_end_s']:g} s，可在评分设置中统一修改。")
+            st.caption(f"已捕获工况在 {profile['contact_end_s']:g} s 定时合并；总时长 {profile['total_end_s']:g} s。可在评分设置中修改时长。")
             run = st.form_submit_button("开始批量仿真" if mode == "单变量多工况" else "开始仿真", type="primary", width="stretch")
     st.session_state.input_draft = values
+    st.session_state.advanced_draft = {key: values[key] for key in ADVANCED_INPUTS}
     sweep_draft["mode"] = mode
     if sweep_parameter:
         sweep_draft["parameter"] = sweep_parameter
@@ -304,7 +331,7 @@ def settings_page():
                                 })
         st.caption("飞轮两项的 a、b、额外允许上限均按百分数填写，例如 80 表示额定限值的 80%；不填写 rpm 或 A。允许上限独立于评分边界。")
         left, right = st.columns(2)
-        contact_end = left.number_input("统一刚性化时刻（s）", min_value=0.001, value=float(profile["contact_end_s"]), key="profile_contact")
+        contact_end = left.number_input("统一刚体合并时刻（s）", min_value=0.001, value=float(profile["contact_end_s"]), key="profile_contact")
         total_end = right.number_input("统一仿真总时长（s）", min_value=0.002, value=float(profile["total_end_s"]), key="profile_total")
         st.caption("这两个时长用于今后的仿真，也用于历史比较的可比性检查；不会改写历史数据。请按任务需要选择足够长的控制观察窗口。")
         save = st.form_submit_button("保存并应用评分标准", type="primary")
@@ -411,8 +438,9 @@ else:
         config = CollisionConfig(**values, contact_end_s=profile["contact_end_s"], total_end_s=profile["total_end_s"])
         with st.spinner("正在仿真并保存结果，请稍候……"):
             try:
-                if not all(np.isfinite(v).all() for v in values.values()):
-                    raise ValueError("输入必须是有限数值。")
+                if any(values[key] is None for key in ADVANCED_INPUTS if key != "contact_radius_m"):
+                    raise ValueError("除接触区域半径外，接触与捕获参数必须填写数值。")
+                config.validate()
                 if sweep_parameter:
                     sweep_values = parse_values(sweep_text)
                     configurations(config, sweep_parameter, sweep_values)
