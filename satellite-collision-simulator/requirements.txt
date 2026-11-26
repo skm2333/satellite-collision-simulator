@@ -1,6 +1,0 @@
-# Tested with Python 3.13 (64-bit).
-numpy==2.3.4
-scipy==1.16.3
-pandas==2.3.3
-streamlit==1.64.0
-plotly==7.1.0
