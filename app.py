@@ -176,8 +176,17 @@ def show_results(cases, archive):
         ), "耗散功率 [W]"))
         st.plotly_chart(history_chart(result, (("angular_balance_nms", "总角动量残差"),), "残差 [N·m·s]"))
     with replay:
-        st.caption("坐标轴标示两星质心与姿态。连线两端为接触头和目标面参考点。")
-        st.plotly_chart(replay_figure(result))
+        st.caption("左侧为惯性系中的两星运动（蓝色目标星、橙色机器人卫星）。右侧随机器人观察缓冲机构，虚线标示零行程。")
+        # Embedding Plotly's HTML registers animation frames in the browser.
+        animation = replay_figure(result).to_html(
+            full_html=False, include_plotlyjs=True, auto_play=False,
+            config={"responsive": True, "displaylogo": False, "modeBarButtonsToRemove": ["sendDataToCloud"]},
+        )
+        st.iframe(
+            "<style>html,body{margin:0;overflow:hidden}.slider-labels{display:none}</style>" + animation,
+            height=570,
+        )
+        st.caption("两幅画面共用一个仿真时刻，接触与交接阶段加密取帧。星体和机构采用示意外形，质心、姿态和行程来自求解结果。")
     with events:
         rows = [{"事件": EVENTS[event.name], "时刻 [s]": event.time} for event in result.events]
         if rows:

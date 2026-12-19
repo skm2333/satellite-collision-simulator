@@ -8,8 +8,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from scipy.spatial.transform import Rotation
 
+from replay import replay_figure
 from satellite_collision.reference import ReferenceResult
 from satellite_collision.reference_config import MODEL_REVISION
 
@@ -125,82 +125,5 @@ def history_chart(result, columns, y_label, scale=1.0):
         xaxis_title="时间 [s]", yaxis_title=y_label, hovermode="x unified",
         margin=dict(l=55, r=20, t=10, b=48), height=310,
         legend=dict(orientation="h", y=1.02, yanchor="bottom"),
-    )
-    return figure
-
-
-def replay_figure(result):
-    history = result.history
-    time = history.time_s.to_numpy()
-    samples = np.r_[np.linspace(0, time[-1], 75), [event.time for event in result.events]]
-    indices = np.unique(np.searchsorted(time, samples).clip(0, len(time) - 1))
-    data = history.iloc[indices]
-
-    def positions(field):
-        return data[[f"{field}_{axis}" for axis in "xyz"]].to_numpy()
-
-    def axes_for(body, centers):
-        quaternions = data[[f"{body}_q{axis}" for axis in "xyzw"]].to_numpy()
-        axes = Rotation.from_quat(quaternions).as_matrix().transpose(0, 2, 1)
-        return centers[:, None, :] + 0.12 * axes
-
-    robot, target = positions("robot_position_m"), positions("target_position_m")
-    head, surface = positions("contact_point_m"), positions("target_surface_m")
-    robot_axes, target_axes = axes_for("robot", robot), axes_for("target", target)
-    padding = 0.16
-    extents = np.vstack((robot, target, head, surface))
-    low = extents.min(axis=0) - padding
-    high = extents.max(axis=0) + padding
-
-    def body_trace(center, axes, label, color):
-        coordinates = np.full((9, 3), np.nan)
-        coordinates[0::3] = center
-        coordinates[1::3] = axes
-        return go.Scatter3d(
-            x=coordinates[:, 0], y=coordinates[:, 1], z=coordinates[:, 2],
-            mode="lines+markers", name=label, line=dict(color=color, width=6),
-            marker=dict(color=color, size=[5, 2, 0] * 3),
-        )
-
-    def frame_traces(index):
-        anchors = np.vstack((head[index], surface[index]))
-        phase = data.phase.iloc[index]
-        return [
-            body_trace(robot[index], robot_axes[index], "机器人", COLORS[1]),
-            body_trace(target[index], target_axes[index], "目标星", COLORS[0]),
-            go.Scatter3d(
-                x=anchors[:, 0], y=anchors[:, 1], z=anchors[:, 2],
-                mode="lines+markers", name="接触头与目标面参考点",
-                marker=dict(size=4), line=dict(width=5),
-                line_color=COLORS[2] if phase in ("H", "S") else "#777f89",
-                hovertemplate="%{x:.4f}, %{y:.4f}, %{z:.4f} m<extra></extra>",
-            ),
-        ]
-
-    frames = [
-        go.Frame(name=str(i), data=frame_traces(i)) for i in range(len(data))
-    ]
-    figure = go.Figure(data=frames[0].data, frames=frames)
-    immediate = dict(mode="immediate", frame=dict(duration=0, redraw=True), transition=dict(duration=0))
-    play = {**immediate, "frame": dict(duration=70, redraw=True), "fromcurrent": True}
-    figure.update_layout(
-        height=490, margin=dict(l=0, r=0, t=15, b=55),
-        scene=dict(
-            aspectmode="data",
-            **{f"{axis}axis": dict(title=f"{axis.upper()} [m]", range=[low[i], high[i]])
-               for i, axis in enumerate("xyz")},
-        ),
-        legend=dict(orientation="h", y=1.0),
-        updatemenus=[dict(type="buttons", direction="right", x=0, y=0, yanchor="top", buttons=[
-            dict(label="播放", method="animate", args=[None, play]),
-            dict(label="暂停", method="animate", args=[[None], immediate]),
-        ])],
-        sliders=[dict(
-            x=0.23, len=0.75, y=0, currentvalue=dict(prefix="时刻 "),
-            steps=[
-                dict(label=f"{t:.4f} s · {phase}", method="animate", args=[[str(i)], immediate])
-                for i, (t, phase) in enumerate(zip(data.time_s, data.phase))
-            ],
-        )],
     )
     return figure
