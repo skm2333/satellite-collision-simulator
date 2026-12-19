@@ -14,7 +14,7 @@ class Workbench(TestCase):
             self.assertFalse(a.exception)
             self.assertFalse(a.error)
 
-        next(n for n in a.number_input if n.label.startswith("终止")).set_value(0.22)
+        next(n for n in a.number_input if n.label.startswith("终止")).set_value(0.42)
         click("开始仿真")
         self.assertEqual(len(a.metric), 4)
         for view in next(w for w in a.radio if w.label == "分析视图").options:

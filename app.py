@@ -19,7 +19,7 @@ from satellite_collision.reference import run_reference
 
 st.set_page_config(page_title="卫星碰撞与连接 · v3.5", layout="wide")
 st.title("卫星碰撞与连接")
-st.caption("Python 数值参考解　/　v3.5 · 20261209　/　SI 单位　/　默认中心正碰")
+st.caption("Python 数值参考解　/　v3.5 · 界面过零试算版　/　SI 单位　/　默认中心正碰")
 
 
 def reset():
@@ -216,6 +216,9 @@ with st.expander("工况设置", expanded="last" not in st.session_state):
 if "last" not in st.session_state:
     st.stop()
 cases, common = st.session_state.last
+if "capture_tangent_speed" not in common:
+    st.info("上次结果使用旧捕获判据。请重新运行工况以查看界面过零试算结果。")
+    st.stop()
 st.subheader("最近一次仿真")
 st.dataframe(summary(cases), hide_index=True, width="stretch")
 if st.button("生成完整 ZIP"):
@@ -276,16 +279,26 @@ elif view == views[2]:
     plot("m/s", error_rate_mps="锚点位置误差变化率")
     plot("N", connection_force_n="连接力", contact_force_n="串联力")
     c = r.config
+    if c.enable_capture:
+        st.caption(f"界面法向速度由负转正时，间隙 ≤ 0 且切向速率 < {c.capture_tangent_speed:g} m/s 即捕获。")
+    else:
+        st.caption("此工况已关闭捕获。")
     fig = go.Figure()
-    for name, a in [
-        ("速度", h.local_speed_mps / c.capture_speed - 1),
-        ("压入", 1 - h.penetration_m / c.capture_depth),
-        ("偏差", h.tangent_offset_m / c.capture_offset - 1),
-    ]:
-        fig.add_scatter(x=h.time_s, y=a, name=name)
+    fig.add_scatter(x=h.time_s, y=h.normal_speed_mps, name="界面法向速度")
+    fig.add_scatter(x=h.time_s, y=h.tangent_speed_mps, name="界面切向速率")
     fig.add_hline(y=0)
-    st.caption(f"三项归一化余量均 ≤ 0 且接触持续 {c.capture_hold:g} s 才能捕获。")
+    fig.add_hline(y=c.capture_tangent_speed, line_dash="dash", annotation_text="切向门限")
+    crossings = [e.time for e in r.events if e.name == "normal_zero"]
+    for time in crossings:
+        fig.add_vline(x=time, line_dash="dot")
+    fig.update_layout(xaxis_title="时间 [s]", yaxis_title="速度 [m/s]", hovermode="x unified")
     st.plotly_chart(fig)
+    if crossings:
+        checks = h.loc[h.time_s.isin(crossings), ["time_s", "gap_m", "normal_speed_mps", "tangent_speed_mps", "bonded"]].copy()
+        checks.columns = ["时刻 s", "间隙 m", "法向速度 m/s", "切向速率 m/s", "已捕获"]
+        st.dataframe(checks, hide_index=True)
+    elif c.enable_capture:
+        st.info("观测期内没有检测到接触期间的负向正过零。")
 elif view == views[3]:
     plot("m", **{"relative_position_m_" + a: a for a in "xyz"})
     plot("rad", relative_angle_rad="相对初态的姿态变化")

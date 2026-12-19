@@ -139,14 +139,6 @@ class Model:
             (va - vt) / c.attachment_time if bond and time < self.tc + c.attachment_time else 0.0,
         )
         dx[39:42], dx[42:45] = b.fc, fa
-        gate = (
-            max(
-                norm(b.rel) / c.capture_speed,
-                norm(g.offset) / c.capture_offset,
-                2 + g.gap / c.capture_depth,
-            )
-            - 1
-        )
         return NS(
             time=time,
             x=x,
@@ -158,7 +150,6 @@ class Model:
             mt=mt,
             ma=ma,
             mb=mb,
-            gate=gate,
             err=err,
             B=B,
             lam=lam,

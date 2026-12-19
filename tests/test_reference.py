@@ -4,7 +4,7 @@ from io import BytesIO
 from zipfile import ZipFile
 import json
 import numpy as np
-from case_inputs import CAP, BASELINE, build_config, PRESETS
+from case_inputs import BASELINE, build_config
 from satellite_collision.reference import ReferenceConfig, run_reference, load_config
 from satellite_collision.dynamics import Model
 from satellite_collision.series import root
@@ -38,7 +38,7 @@ class PhysicsTests(TestCase):
         self.assertAlmostEqual(root(f, False, 0.9, ReferenceConfig()), 1)
 
     def test_baseline(self):
-        r = run_reference(ReferenceConfig(end=0.95))
+        r = run_reference(ReferenceConfig(end=0.95, enable_capture=False))
         h = r.history
         ev = {e.name: e.time for e in r.events}
         self.assertAlmostEqual(ev["contact_start"], 1 / 6, places=8)
@@ -71,10 +71,9 @@ class PhysicsTests(TestCase):
     def test_capture(self):
         for tv in (0.01, 0.05, 0.08):
             c = ReferenceConfig(
-                **CAP,
                 valve_time=tv,
                 attachment_time=0.05,
-                end=0.4,
+                end=0.55,
                 stable_hold=0.05,
                 target_anchor=(-1.8, 0.02, 0),
                 robot_anchor=(0.05, 0.01, 0),
@@ -82,7 +81,7 @@ class PhysicsTests(TestCase):
             )
             r = run_reference(c)
             ev = {e.name: e.time for e in r.events}
-            self.assertAlmostEqual(ev["capture"] - ev["gate_enter"], c.capture_hold)
+            self.assertEqual(ev["capture"], ev["normal_zero"])
             self.assertAlmostEqual(ev["valve_complete"] - ev["capture"], tv)
             self.assertAlmostEqual(ev["attachment_complete"] - ev["capture"], 0.05)
             h = r.history
@@ -99,9 +98,6 @@ class PhysicsTests(TestCase):
             initial_gap=-0.00001,
             initial_stroke=0.02,
             robot_velocity=(0.0, 0.0, 0.0),
-            capture_speed=1.0,
-            capture_depth=1e-7,
-            capture_hold=0.00002,
             end=0.01,
         )
         r = run_reference(c)
@@ -109,11 +105,15 @@ class PhysicsTests(TestCase):
         self.assertTrue(r.history.bonded.any())
         self.assertLess(r.history.stroke_rate_mps.min(), 0)
 
-    def test_interrupted(self):
-        c = build_config(dict(BASELINE, end=0.95), PRESETS["附着与连接"]["保持中断"])
+    def test_strict_tangent_limit(self):
+        c = build_config(dict(BASELINE, end=0.45), {"yaw": 10})
         r = run_reference(c)
-        self.assertIn("gate_exit", [e.name for e in r.events])
-        self.assertFalse(r.history.bonded.any())
+        tc = next(e.time for e in r.events if e.name == "capture")
+        speed = r.history.loc[r.history.time_s == tc, "tangent_speed_mps"].item()
+        self.assertTrue(0 < speed < 0.01)
+        rejected = run_reference(replace(c, capture_tangent_speed=speed))
+        self.assertIn("capture_rejected", [e.name for e in rejected.events])
+        self.assertFalse(rejected.history.bonded.any())
 
     def test_archive(self):
         c = ReferenceConfig(end=0.195, method="Radau")
@@ -148,15 +148,24 @@ class PhysicsTests(TestCase):
             ["contact_start", "contact_end", "contact_start"],
         )
 
-    def test_simultaneous(self):
-        params = dict(CAP, capture_hold=0.1961938412109 - 0.166700763334, event_time_tol=1e-8, end=0.23)
-        r = run_reference(ReferenceConfig(**params))
-        times = {e.name: e.time for e in r.events}
-        self.assertEqual(times["capture"], times["pad_locked"])
-        self.assertTrue(r.history.iloc[-1].locked)
+    def test_interface_crossing(self):
+        r = run_reference(ReferenceConfig(end=0.45, initial_offset=(0, 0.02, 0), robot_position=None))
+        tc = next(e.time for e in r.events if e.name == "capture")
+        h = r.history
+        i = h.index[h.time_s == tc][0]
+        self.assertAlmostEqual(tc, 0.3837, places=3)
+        self.assertLess(h.normal_speed_mps[i-1], 0)
+        self.assertAlmostEqual(h.normal_speed_mps[i], 0, places=9)
+        self.assertGreater(h.normal_speed_mps[i+1], 0)
+        self.assertLess(h.gap_m[i], 0)
+        self.assertGreater(h.tangent_offset_m[i], 0.008)
+
+    def test_stationary_surface_has_no_crossing(self):
+        c = ReferenceConfig(robot_position=None, initial_gap=0, robot_velocity=(0,0,0), end=0.01)
+        self.assertFalse(run_reference(c).history.bonded.any())
 
     def test_tension_negative_stroke(self):
-        r = run_reference(ReferenceConfig(**CAP, end=1.2))
+        r = run_reference(ReferenceConfig(max_stroke=0.01, end=1.2))
         self.assertGreater(r.history.extension_m.max(), 0.0)
         self.assertLess(r.history.stroke_m.min(), 0.0)
         self.assertLess(r.history.energy_balance_j.abs().max(), 1e-5)

@@ -43,10 +43,7 @@ LABEL = {
     "initial_stroke": "初始行程 s₀ m",
     "valve_time": "回程过渡 T_v s",
     "enable_capture": "启用捕获",
-    "capture_speed": "总相对速度上限 m/s",
-    "capture_depth": "实际压入下限 m",
-    "capture_offset": "切向偏差上限 m",
-    "capture_hold": "保持时间 T_h s",
+    "capture_tangent_speed": "捕获切向速率上限 m/s",
     "robot_anchor": "机器人锚点 m",
     "target_anchor": "目标星锚点 m",
     "translation_stiffness": "连接刚度 k_a N/m",
@@ -88,7 +85,6 @@ GROUPS = {
     "stable_normal": "稳定评价",
     "normal_exponent": "高级 · 模型幂次与分量容差",
 }
-CAP = {"capture_depth": 1e-5, "capture_hold": 0.001, "capture_speed": 0.35}
 PRESETS = {
     "基础基准": {
         "中心正碰": {},
@@ -110,9 +106,9 @@ PRESETS = {
     },
     "附着与连接": {
         "默认门限": {},
-        "捕获验证": CAP,
-        "保持中断": {**CAP, "capture_hold": 1.0},
-        "低连接刚度": {**CAP, "translation_stiffness": 2000},
+        "斜碰 10°": {"yaw": 10},
+        "斜碰 10° · 严格门限": {"yaw": 10, "capture_tangent_speed": 0.0001},
+        "低连接刚度": {"translation_stiffness": 2000},
     },
     "扰动工况": {
         "基准": {},

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, fields
 import numpy as np
 
-MODEL_REVISION = "20261209"
+MODEL_REVISION = "20261209-interface-zero-v1"
 ZERO = (0.0, 0.0, 0.0)
 I = (1.0, 0.0, 0.0, 0.0)
 
@@ -47,10 +47,7 @@ class ReferenceConfig:
     initial_stroke: float = 0.0  # 初始行程 s₀ m
     valve_time: float = 0.01  # 回程过渡 T_v s
     enable_capture: bool = True  # 启用捕获
-    capture_speed: float = 0.045  # 总相对速度上限 m/s
-    capture_depth: float = 0.002  # 实际压入下限 m
-    capture_offset: float = 0.008  # 切向偏差上限 m
-    capture_hold: float = 0.05  # 保持时间 T_h s
+    capture_tangent_speed: float = 0.01  # 捕获切向速率上限 m/s
     robot_anchor: tuple = (0.05, 0.0, 0.0)  # 机器人锚点 m
     target_anchor: tuple = (-1.8, 0.0, 0.0)  # 目标星锚点 m
     translation_stiffness: float = 4000.0  # 连接刚度 k_a N/m

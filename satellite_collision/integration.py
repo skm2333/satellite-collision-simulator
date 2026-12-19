@@ -76,7 +76,7 @@ def integrate(c):
         log("contact_start")
     if m.locked:
         log("pad_locked")
-    since = None
+    last_crossing = None
     solver = None
     atol = np.full(SIZE, c.atol)
     if c.component_atol:
@@ -84,43 +84,6 @@ def integrate(c):
     deadlines = {}
     while True:
         v = calc(t, y)
-        if m.tc is None and c.enable_capture:
-            if (
-                since is None
-                and contact
-                and v.gate <= 0
-                and not (events and events[-1].name == "gate_exit" and events[-1].time == t)
-            ):
-                since = t
-                log("gate_enter")
-            if since is not None and (not contact or v.gate > 1e-8):
-                since = None
-                log("gate_exit")
-            if since is not None and (
-                t >= since + c.capture_hold
-                or (
-                    events
-                    and events[-1].name == "pad_locked"
-                    and events[-1].time == t
-                    and t > since
-                    and t + c.event_time_tol >= since + c.capture_hold
-                )
-            ):
-                m.tc = t
-                m.rest = v.g.pos.copy()
-                log("capture")
-                deadlines = {
-                    "valve_complete": t + c.valve_time,
-                    "attachment_complete": t + c.attachment_time,
-                }
-                since = None
-                if chart[0] < 0:
-                    y = v.x.copy()
-                    chart[0] = 0
-                    if chart[1]:
-                        y[P] = ((c.max_pad - v.x[P] if chart[1] > 0 else v.x[P]) / c.max_pad) ** power
-                solver = None
-                v = calc(t, y)
         for key, when in list(deadlines.items()):
             if t >= when:
                 log(key)
@@ -143,7 +106,7 @@ def integrate(c):
                 chart[i] = -1
                 y[k] = (y[k] / L) ** power
                 solver = None
-        bound = min(c.end, *deadlines.values(), since + c.capture_hold if since is not None else c.end)
+        bound = min([c.end, *deadlines.values()])
         if solver is None or solver.t_bound != bound:
             solver = (BDF if c.method == "BDF" else Radau)(
                 rhs, t, y.copy(), bound, max_step=c.max_step, rtol=c.rtol, atol=atol, jac=jacobian
@@ -176,14 +139,10 @@ def integrate(c):
                 side * nxt.g.gap,
                 lambda a, b: side * calc(a, b).g.gap if a != t else max(0.0, side * v.g.gap),
             )
-            if contact and c.enable_capture:
-                sign = 1 if since is None else -1
-                detect(
-                    "gate_enter" if sign == 1 else "gate_exit",
-                    max(0.0, sign * v.gate),
-                    sign * nxt.gate,
-                    lambda a, b: sign * calc(a, b).gate if a != t else max(0.0, sign * v.gate),
-                )
+            # v_n = dg/dt at the moving pad surface. A rejected crossing
+            # is eligible for retesting only after renewed compression.
+            if contact and c.enable_capture and v.b.vn < 0 and t != last_crossing:
+                detect("normal_zero", -v.b.vn, -nxt.b.vn, lambda a, b: -calc(a, b).b.vn)
         for i, direction in enumerate(chart):
             k = S + i
             if direction:
@@ -199,10 +158,6 @@ def integrate(c):
             elif i == 0 and m.tc is not None and y[k] * z[k] < 0:
                 sign = np.sign(y[k])
                 detect("stroke_zero", abs(y[k]), sign * z[k], lambda a, b: sign * b[k])
-        if end == bound and since is not None and chart[1] == 1 and z[P] > 0:
-            speed = power * nxt.b.drive[1] / (c.max_pad * nxt.b.eta)
-            if speed > 0 and z[P] <= speed * c.event_time_tol:
-                hits.append((end, "pad_upper"))
         if not hits:
             for i, L in enumerate(limits):
                 if not chart[i] and (
@@ -227,10 +182,8 @@ def integrate(c):
                 contact = True
             if name == "contact_end":
                 contact = False
-            if name == "gate_enter":
-                since = t
-            if name == "gate_exit":
-                since = None
+            if name == "normal_zero":
+                last_crossing = t
             if name == "pad_upper":
                 y[P] = c.max_pad
                 m.locked = True
@@ -243,3 +196,17 @@ def integrate(c):
                 y[S] = 0.0
         m.free = not contact
         y[A], y[D] = quat_normalize(y[A]), quat_normalize(y[D])
+        if t == last_crossing and m.tc is None:
+            # All simultaneous limits have been applied in physical coordinates.
+            candidate = calc(t, y)
+            if candidate.g.gap <= 0 and np.linalg.norm(candidate.b.vt) < c.capture_tangent_speed:
+                m.tc = t
+                m.rest = candidate.g.pos.copy()
+                m.free = False
+                log("capture")
+                deadlines = {
+                    "valve_complete": t + c.valve_time,
+                    "attachment_complete": t + c.attachment_time,
+                }
+            else:
+                log("capture_rejected")

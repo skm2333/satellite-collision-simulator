@@ -105,7 +105,6 @@ def diagnostic(v, m):
         normal_speed_mps=b.vn,
         local_speed_mps=norm(b.rel),
         tangent_offset_m=norm(g.offset),
-        gate_margin=v.gate,
         normal_error_m=en,
         tangent_error_m=et,
         position_error_m=norm(v.err),
