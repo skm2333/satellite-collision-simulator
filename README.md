@@ -1,137 +1,57 @@
-# 卫星碰撞附着仿真器 · v3
+# 机器人卫星碰撞与连接仿真器 · v3.5
 
-本程序按 2026-11-26 版动力学模型计算两星的接近、接触缓冲、捕获、载荷交接和连接保持过程。SciPy 在本机求解，Streamlit 提供工况设置、结果曲线、三维回放和数据下载。默认工况为中心正碰。
+[默认参数和来源](docs/v3.5-参数表.md) · [设计与工况](docs/v3.5-开发交接.md) · [验证记录](docs/v3.5-验证.md)
 
-## 安装与启动
+依据《动力学建模报告_v3.5-20261209》第二章。Python 独立数值参考解，在本机运行。当前默认中心正碰会发生回弹和分离。要观察捕获后的拉伸、负行程与固定装置接入，选择「附着与连接 → 捕获验证」。
 
-在含有 `app.py`、`requirements.txt` 和 `启动.ps1` 的目录打开 PowerShell。当前毕设工作区如果已有可用的虚拟环境，直接运行下面的命令。
+## 启动
 
-```powershell
-.\启动.ps1
-```
+在本目录打开 PowerShell。已有 .venv 时直接执行最后一行。首次安装建议使用 Windows 64 位 Python 3.13。
 
-打开 [本地仿真器](http://127.0.0.1:8502)，保持 PowerShell 窗口运行。按 `Ctrl+C` 停止服务。如果 8502 已被占用，可运行 `.\启动.ps1 -Port 8503`，并访问 [8503 端口](http://127.0.0.1:8503)。
-
-### 环境依赖
-
-已验证的运行环境为 Windows、PowerShell 和 **64 位 Python 3.13**。依赖版本固定在 [requirements.txt](requirements.txt)。
-
-| 依赖 | 版本 | 用途 |
-| --- | --- | --- |
-| NumPy | 2.3.4 | 向量、矩阵与数值运算 |
-| SciPy | 1.16.3 | BDF 和 Radau 积分器、求根与姿态运算 |
-| pandas | 2.3.3 | 工况表、时程和 CSV 导出 |
-| Streamlit | 1.64.0 | 本地网页 |
-| Plotly | 7.1.0 | 曲线及三维回放 |
-
-启动脚本优先使用本目录的 `.venv`。在当前毕设工作区中，如果本目录没有 `.venv`，脚本会尝试使用 `GitHub仓库/satellite-collision-optimization-main/.venv`。从 GitHub 单独克隆或将本目录复制到其他位置时，在目录内新建环境。
-
-```powershell
+~~~powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pip check
 .\启动.ps1
-```
+~~~
 
-如果 `py -3.13` 找不到解释器，可以用已安装的 64 位 Python 3.13 解释器完整路径执行 `-m venv .venv`。如果 PowerShell 提示无法运行脚本，可直接使用已创建的环境启动网页。
+访问 http://127.0.0.1:8503 ，Ctrl+C 停止。如果系统限制 PowerShell 脚本，可直接执行下面的命令。
 
-```powershell
-.\.venv\Scripts\python.exe -B -m streamlit run app.py --server.address 127.0.0.1 --server.port 8502
-```
+~~~powershell
+.\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --server.port 8503
+~~~
 
-## 在网页运行工况
+## 网页操作
 
-1. 在左侧「运行设置」选择运行方式和初始位置设置。
-2. 在「工况设置」页修改所需参数。点击「恢复基准参数」可将输入恢复为默认的中心正碰。
-3. 点击「开始仿真」。计算结束后切换到「仿真结果」，查看汇总或下载数据。
+1. 侧栏选择单工况、单变量扫描或多参数批量，再选基础基准、斜碰与偏心、缓冲与限位、附着与连接或扰动工况。切换预设前先导出要保留的结果。
+2. 直接输入质心时，修改目标面位置会改变对准关系。按间隙布置时，程序反算机器人位置，切向偏差只保留切平面分量。法线偏航从 −X 朝 −Y 为正，仰角朝 +Z 为正。输入四元数 wxyz。惯量按 xx、yy、zz、xy、xz、yz 输入矩阵元素，也支持三个主惯量。接触点与锚点独立。
+3. 扫描时用逗号或空格分隔数值。批量表可选列和增删行，留空沿用下方公共值。捕获开关用 0、1。每个工况单独检查，失败原因显示在汇总表。高级区可改模型幂次，修改后注意材料系数量纲变化。分量绝对容差对应两星各 13 维（位置、四元数、速度、本体系角速度），再接 s、q、切向变形三分量。端点辅助坐标激活期间行程容差作用于无量纲坐标。
+4. 点「开始仿真」。修改输入后重新提交才会替换最近一次结果。「工况对比」可叠加全部成功工况的同一数值列。回放中整体视图为惯性系，右图为导轨示意，蓝色短线为目标面与导轨交点，超出画面时隐藏。星体尺寸与垫厚为示意。回放加密事件帧，播放速度不表示真实历时。
+5. 点「生成完整 ZIP」再下载。大量工况或细采样会增加内存和导出时间。用「恢复默认参数」清除本次会话设置与结果。
 
-| 运行方式 | 操作 |
-| --- | --- |
-| 单工况 | 直接运行默认工况，或修改质量、初始状态、接触几何、摩擦、缓冲、连接和判据等参数 |
-| 单变量扫描 | 选择一个扫描参数，再输入至少两个互不重复的值，例如接触法线倾角 `0, 10, 20`。其余参数沿用公共设置 |
-| 多参数批量 | 在侧栏选择要改变的参数列，在表格中填写至少两个工况。每行一个工况，可同时改变多个参数。空白单元格沿用公共设置 |
+## 复跑与测试
 
-### 初始位置与输入单位
+~~~powershell
+.\.venv\Scripts\python.exe -m satellite_collision.reference --csv baseline.csv --zip baseline.zip
+.\.venv\Scripts\python.exe -m satellite_collision.reference --config .\case_01\case.json --method Radau --csv check.csv
+.\.venv\Scripts\python.exe -m satellite_collision.reference --duration 1 --angle-deg 10
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+~~~
 
-- **按间隙与偏差布置**。输入目标星初始质心、初始法向间隙和切向偏差。程序根据两星初始姿态、接触几何和缓冲初始行程计算机器人卫星的初始质心。
-- **直接输入两星质心**。在惯性系中填写两星的初始质心坐标，由程序计算初始间隙和切向偏差。
-- 向量按 `x, y, z` 填写，四元数按 `w, x, y, z` 填写，使用逗号或空格分隔。线速度在惯性系中输入，角速度在各卫星本体系中输入。初始切向可恢复变形在惯性系中填写，向量必须位于初始目标切平面内。
-- 长度输入用 m，接触法线倾角与仰角用 °，稳定姿态误差门限用 rad。设置法线倾角仅旋转目标星本体系中的接触法线，缓冲轴方向和两星初速度可分别设置。
+第二行需先解压 ZIP 到当前目录。命令行接受当前修订的 case.json，拒绝旧版配置。保存模型修订、Git 提交、归一化方向、实际初值和参数。summary.csv 汇总各工况，common_inputs.json 记录公共输入（法线偏航和仰角用度）。批量覆盖项中 yaw、elevation 同样用度，case.json 的 config 按 SI 保存实际求解参数。
 
-默认中心正碰的接近速度为 0.10 m/s，初始法向间隙为 0.05 m，目标面参考点为 `(-0.48, 0, 0) m`，接触法线倾角为 0°，仿真时长为 5 s，求解器为 BDF。完整默认数值见 [ReferenceConfig](satellite_collision/reference_config.py)。
+| 每个工况的文件 | 用途 |
+|---|---|
+| case.json | 复跑配置及来源，失败时含错误 |
+| history.csv | 原始接受步与事件状态，同一时刻保留切换后状态 |
+| uniform.csv | 等间隔比较用，末端补终点，数值线性插值、四元数再归一化，离散列左保持 |
+| events.csv | 事件名和绝对时刻 |
+| phases.csv | 按连续阶段统计峰值与矢量冲量增量的模，分界点共享 |
 
-## 解读仿真结果
+A 为接近或捕获前分离，C 为接触，E 为接入，H 为连接保持。stable 为后处理达标事件。力为机器人侧载荷，分量和质心力矩在惯性系，角速度输入和两星 spin 在本体系，锚点误差在目标系。relative_rotation_rad 为相对姿态相对初态的旋转矢量。带 contact、connection、total 的力和冲量分别对应串联支路、固定装置及合计。normal_force_n 正压负拉，axial_n 为导轨投影 Q。能量残差为机械能增量加累计耗散再减 switch_integral_j。峰值以原始样点统计，插值文件不用于事件定位。
 
-「本次运行汇总」显示各工况的关键时刻、峰值载荷、最大压入量和行程、接触合冲量等。用「查看工况」选择一条计算完成的记录，再查看 **接触与缓冲**、**连接保持**、**守恒诊断**、**三维回放**和 **事件记录**。曲线中的竖虚线标示首次接触、捕获、交接完成和首次稳定时刻。
+## 源码定位
 
-### 三维回放
-
-左侧「两星整体运动」使用惯性坐标系，单位为 m。蓝色为目标星，橙色为机器人卫星，两组本体系坐标轴从各自的质心出发，并随卫星姿态转动。接触头与目标面参考点分别用圆形和菱形标记。
-
-右侧「缓冲机构近景」使用随机器人卫星运动的局部坐标系，单位为 mm。以零行程时接触头的位置为原点，沿压缩方向为正。橙色接触头沿导轨移动，青色弹簧随行程缩短或伸长。
-
-两幅画面共用播放、暂停和时间轴，时间轴同时显示当前仿真时刻和缓冲行程。接触与交接阶段加密取帧，两侧始终对应同一时刻。可分别拖动两幅画面查看不同角度。模型外形为几何示意，星体位姿、接触点位置和缓冲行程来自仿真时程。
-
-### 阶段与状态
-
-| `phase` | 阶段 | 含义 |
-| --- | --- | --- |
-| `A` | 接近或分离 | 两星自由运动。捕获前分离时也回到这一阶段 |
-| `C` | 接触缓冲 | 计算法向接触、切向摩擦、缓冲行程和止挡反力 |
-| `H` | 载荷交接或连接保持 | 捕获后锁定缓冲行程，载荷逐步交给六自由度连接。交接完成后继续判断是否稳定 |
-| `S` | 稳定连接 | 位置与姿态误差、位置误差变化率和相对角速度持续满足门限 |
-
-`in_handoff` 用于区分 `H` 中的交接和连接保持。交接结束由 `handoff_complete` 标记，`contact_weight` 和 `connection_weight` 给出两类载荷的权重。
-
-「未捕获」表示观察时段内没有触发捕获。「已捕获，观察结束时尚未稳定」表示已触发捕获，结束时还未达到稳定状态。「已稳定，安全边界未验证」表示仿真结束时满足稳定判据，工程安全载荷上限仍待确认。「计算失败」表示输入校验或求解出错，原因见汇总表的「错误」列。
-
-### 主要结果字段
-
-| 字段 | 含义 |
-| --- | --- |
-| `time_s`、`gap_m` | 仿真时间（s）和接触法向间隙（m）。负间隙表示几何压入 |
-| `penetration_m`、`stroke_m`、`stroke_remaining_m` | 界面几何压入量、缓冲机构行程和剩余行程，均用 m。汇总中的最大界面压入取接触缓冲期及捕获瞬间 |
-| `normal_force_n`、`tangent_force_magnitude_n`、`contact_force_n` | 法向力、切向力幅值及两者合力的幅值，均用 N。汇总峰值取求解器输出的采样点 |
-| `stop_force_n`、`lower_stop_force_n` | 最大行程端与零行程端的止挡反力（N） |
-| `connection_force_n`、`connection_moment_nm` | 连接合力幅值（N）和转动连接力矩幅值（N·m），交接期间已计入载荷权重 |
-| `position_error_m`、`angle_error_rad`、`position_error_rate_mps`、`relative_spin_radps` | 稳定判据对应的四项量。网页部分曲线转成 mm、°、mm/s 或 °/s，CSV 保留字段所示单位 |
-| `contact_impulse_ns_x/y/z` | 接触合力冲量的三个惯性系分量（N·s）。汇总取末时刻冲量向量的幅值 |
-| `mechanical_energy_j`、`dissipated_energy_j` | 总机械能及累计耗散（J）。时程还包含分项储能和各耗散功率 |
-| `energy_balance_j` | 按 v3 式（2-75）核对的能量平衡残差（J）。交接区间留空，交接完成后已扣除式（2-76）的 `handoff_energy_j` |
-| `linear_balance_kgmps`、`angular_balance_nms` | 总线动量和总角动量相对于初值的偏差幅值（kg·m/s、N·m·s），用于数值守恒诊断 |
-
-基准结果可用于检查环境是否正常。默认中心正碰约在 **0.500 s 开始接触、0.589 s 捕获、0.639 s 完成交接、3.600 s 首次达到稳定**。峰值接触合力约 **2.8705 N**，最大缓冲行程约 **4.413 mm**。
-
-## 导出与复跑
-
-在「仿真结果」点击「下载本次仿真 ZIP」，将 `v3_simulation.zip` 保存到本机。网页保留当前会话的最近一次运行，需留存或比较多次结果时分别下载 ZIP。
-
-| ZIP 内文件 | 内容 |
-| --- | --- |
-| `summary.csv` | 各工况的汇总指标、参数覆盖项和状态 |
-| `common_inputs.json` | 网页提交时的公共输入 |
-| `case_01/case.json`、`case_02/case.json` 等 | 工况名称、覆盖项、模型版本和状态。计算完成的工况还包含实际求解配置、初始几何和交接能量差 |
-| `case_*/history.csv` | 逐采样点的状态、位姿、载荷及能量诊断 |
-| `case_*/events.csv` | 事件代码 `name` 和时间 `time`（s） |
-
-计算失败的工况会保留错误记录。若导出包内缺少该工况的时程和事件表，先检查其 `case.json` 中的 `error`。
-
-在项目目录可跳过网页，直接运行命令行求解器。示例假定 ZIP 已解压到 `v3_simulation`，且 Python 使用本项目的 `.venv`。若运行时复用了导师项目的虚拟环境，将解释器路径替换为对应的 `python.exe`。
-
-```powershell
-# 运行默认中心正碰并导出时程
-.\.venv\Scripts\python.exe -B -m satellite_collision.reference --csv baseline.csv
-
-# 按网页导出的实际配置复跑首个工况
-.\.venv\Scripts\python.exe -B -m satellite_collision.reference --config .\v3_simulation\case_01\case.json --csv rerun.csv
-
-# 用 Radau 复核中心正碰
-.\.venv\Scripts\python.exe -B -m satellite_collision.reference --method Radau
-
-# 运行回归测试
-.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
-```
-
-命令行在终端输出 JSON 摘要。`--csv` 会另存时程到指定路径。`--method`、`--duration` 和 `--angle-deg` 可覆盖配置中的求解器、仿真时长和目标法线方向。
-
-模型推导见本地毕设工作区 `毕设论文` 下的《动力学建模报告_v3-20261126》，基准参数与初始位置关系见 `docs` 下的《动力学模型参数清单与确认记录》第 14–15 节。
+- reference_config.py、case_inputs.py 管理配置、表单标签和预设。
+- satellite_collision/dynamics.py 实现状态、几何、刚体运动、连接、能量与冲量。series.py 实现界面、两级本构、式（2-34）求根。
+- integration.py 处理 BDF/Radau 接受步、端点坐标和离散事件。reference.py 提供 run_reference、后处理及命令行。
+- app.py、results.py、replay.py 负责交互、导出和双视图。Chrono 对照需另行建立物理模型。

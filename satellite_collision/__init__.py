@@ -1,1 +1,1 @@
-"""Satellite collision dynamics from the thesis v3 model."""
+"""Satellite collision reference model v3.5."""

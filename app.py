@@ -1,250 +1,348 @@
-"""Streamlit entry point for the v3 satellite collision simulator."""
-
-from math import floor, isfinite, log10
+"""Streamlit front end for the independent v3.5 reference solution."""
 
 import numpy as np
 import pandas as pd
 import streamlit as st
-
-from case_inputs import BASELINE, active_groups, build_config, component_names, field_label
-from case_inputs import numeric_values, parameter_options
-from results import Case, EVENTS, STATUS, case_archive, first_event, history_chart, replay_figure, summary
+import plotly.graph_objects as go
+from case_inputs import BASELINE, GROUPS, PRESETS, LABEL, options, axes, numbers, build_config
+from results import (
+    Case,
+    EVENTS,
+    STATUS,
+    case_archive,
+    summary,
+    history_chart,
+    phase_summary,
+    replay_figure,
+)
 from satellite_collision.reference import run_reference
-from satellite_collision.reference_config import MODEL_REVISION
+
+st.set_page_config(page_title="卫星碰撞与连接 · v3.5", layout="wide")
+st.title("卫星碰撞与连接")
+st.caption("Python 数值参考解　/　v3.5 · 20261209　/　SI 单位　/　默认中心正碰")
 
 
-OPTIONS = parameter_options()
+def reset():
+    generation = st.session_state.get("generation", 0) + 1
+    st.session_state.clear()
+    st.session_state.generation = generation
 
 
-def reset_inputs():
-    for key in list(st.session_state):
-        if key.startswith("input_"):
-            del st.session_state[key]
+prefix = str(st.session_state.get("generation", 0)) + "_"
 
-
-def case_table(fields):
-    rows = pd.DataFrame({
-        "工况名称": ["工况 1", "工况 2"],
-        **{field: [np.nan, np.nan] for field in fields},
-    })
-    return st.data_editor(
-        rows, key="input_cases_" + "_".join(fields), hide_index=True, num_rows="dynamic",
-        width="stretch",
-        column_config={
-            field: st.column_config.NumberColumn(OPTIONS[field]) for field in fields
-        },
-    )
-
-
-def parameter_form(groups):
-    common = {}
-    for group, fields in groups.items():
-        with st.expander(group, expanded=group in ("初始位置与运动", "缓冲与止挡")):
-            columns = st.columns(2)
-            for index, (field, label, unit) in enumerate(fields):
-                with columns[index % len(columns)]:
-                    value = BASELINE[field]
-                    key = f"input_{field}"
-                    label = field_label(label, unit)
-                    if isinstance(value, tuple):
-                        common[field] = st.text_input(
-                            label, ", ".join(map(str, value)), key=key,
-                            help=f"依次填入 {', '.join(component_names(value))}，用逗号或空格分隔。",
-                        )
-                    elif field == "method":
-                        common[field] = st.selectbox(label, ("BDF", "Radau"), key=key)
-                    else:
-                        step = min(1.0, 10.0 ** (floor(log10(abs(value))) - 1)) if value else 0.01
-                        common[field] = st.number_input(
-                            label, value=float(value), step=step, format="%.10g", key=key,
-                        )
-    return common
-
-
-def parse_common(inputs, groups):
-    common = {}
-    for fields in groups.values():
-        for field, label, _ in fields:
-            value = inputs[field]
-            default = BASELINE[field]
-            if isinstance(default, tuple):
-                try:
-                    value = tuple(numeric_values(value))
-                except ValueError as error:
-                    raise ValueError(f"{label}需要填写 {len(default)} 个数值。") from error
-                if len(value) != len(default):
-                    raise ValueError(f"{label}需要填写 {len(default)} 个数值。")
-            elif field != "method" and (value is None or not isfinite(value)):
-                raise ValueError(f"请填写{label}。")
-            common[field] = value
-    return common
-
-
-def cases_from_input(mode, scan_field, scan_text, table):
-    if mode == "单工况":
-        return [Case("单工况", {})]
-    if mode == "单变量扫描":
-        values = numeric_values(scan_text)
-        if len(set(values)) < 2 or len(set(values)) != len(values):
-            raise ValueError("扫描需要至少两个互不重复的取值。")
-        return [Case(f"{OPTIONS[scan_field]} = {value:g}", {scan_field: value}) for value in values]
-    cases = []
-    for index, row in enumerate(table.to_dict("records"), start=1):
-        name = row.pop("工况名称")
-        name = str(name).strip() if pd.notna(name) else ""
-        overrides = {field: float(value) for field, value in row.items() if pd.notna(value)}
-        if name or overrides:
-            cases.append(Case(name or f"工况 {index}", overrides))
-    if len(cases) < 2:
-        raise ValueError("批量仿真需要至少两行工况。")
-    return cases
-
-
-def run_cases(common, cases):
-    progress = st.progress(0.0)
-    for index, case in enumerate(cases):
-        progress.progress(index / len(cases), text=f"正在计算 {index + 1}/{len(cases)} · {case.label}")
-        try:
-            case.result = run_reference(build_config(common, case.overrides))
-        except (ValueError, RuntimeError, FloatingPointError) as error:
-            case.error = str(error)
-    progress.empty()
-    st.session_state["last_run"] = (cases, case_archive(cases, common))
-
-
-def show_results(cases, archive):
-    st.subheader("本次运行汇总")
-    table = summary(cases).rename(columns=OPTIONS)
-    st.dataframe(table, hide_index=True, width="stretch")
-    st.download_button("下载本次仿真 ZIP", archive, "v3_simulation.zip", "application/zip")
-    successful = [case for case in cases if case.result is not None]
-    if not successful:
-        st.error("没有可查看的仿真结果。请根据表中的错误调整输入。")
-        return
-    if len(successful) < len(cases):
-        st.warning("部分工况计算失败，可在表中查看原因。")
-    selected = st.selectbox(
-        "查看工况", range(len(successful)),
-        format_func=lambda index: f"{index + 1}. {successful[index].label}",
-    )
-    result = successful[selected].result
-    st.subheader(STATUS[result.status])
-    metrics = st.columns(4)
-    for column, label, key in zip(
-        metrics, ("首次接触", "捕获", "交接完成", "首次稳定"),
-        ("contact_start", "capture", "handoff_complete", "stable"),
-    ):
-        time = first_event(result, key)
-        column.metric(label, f"{time:.4f} s" if time is not None else "未发生")
-
-    loads, connection, energy, replay, events = st.tabs(
-        ("接触与缓冲", "连接保持", "守恒诊断", "三维回放", "事件记录"),
-    )
-    with loads:
-        st.plotly_chart(history_chart(result, (
-            ("normal_force_n", "法向力"), ("tangent_force_magnitude_n", "切向力"),
-            ("contact_force_n", "接触合力"),
-            ("stop_force_n", "最大行程端反力"), ("lower_stop_force_n", "零行程端反力"),
-        ), "力 [N]"))
-        st.plotly_chart(history_chart(result, (
-            ("penetration_m", "界面压入"), ("stroke_m", "缓冲行程"),
-            ("tangent_offset_m", "切向偏差"),
-        ), "位移 [mm]", 1000))
-    with connection:
-        columns = st.columns(2)
-        with columns[0]:
-            st.plotly_chart(history_chart(result, (("connection_force_n", "连接合力"),), "力 [N]"))
-            st.plotly_chart(history_chart(result, (("position_error_m", "相对位置误差"),), "误差 [mm]", 1000))
-            st.plotly_chart(history_chart(result, (("position_error_rate_mps", "位置误差变化率"),), "变化率 [mm/s]", 1000))
-        with columns[1]:
-            st.plotly_chart(history_chart(result, (("connection_moment_nm", "连接力矩"),), "力矩 [N·m]"))
-            st.plotly_chart(history_chart(result, (("angle_error_rad", "相对姿态误差"),), "误差 [°]", 180 / np.pi))
-            st.plotly_chart(history_chart(result, (("relative_spin_radps", "相对角速度"),), "角速度 [°/s]", 180 / np.pi))
-    with energy:
-        if result.handoff_energy_j is not None:
-            st.metric("交接能量差", f"{result.handoff_energy_j:.6g} J")
-        if result.history.in_handoff.any():
-            st.caption("按式（2-75）在载荷交接区间外核对能量残差。交接完成后扣除式（2-76）的交接能量差。")
-        st.plotly_chart(history_chart(result, (
-            ("mechanical_energy_j", "机械能"), ("dissipated_energy_j", "累计耗散"),
-            ("energy_balance_j", "能量残差"),
-        ), "能量 [J]"))
-        st.plotly_chart(history_chart(result, (
-            ("normal_dissipation_w", "法向阻尼"), ("tangent_damping_dissipation_w", "切向阻尼"),
-            ("slip_dissipation_w", "库仑滑移"), ("buffer_dissipation_w", "缓冲阻尼"),
-            ("tangent_decay_dissipation_w", "切向变形衰减"), ("weighted_connection_dissipation_w", "加权连接阻尼"),
-        ), "耗散功率 [W]"))
-        st.plotly_chart(history_chart(result, (("angular_balance_nms", "总角动量残差"),), "残差 [N·m·s]"))
-    with replay:
-        st.caption("左侧为惯性系中的两星运动（蓝色目标星、橙色机器人卫星）。右侧随机器人观察缓冲机构，虚线标示零行程。")
-        # Embedding Plotly's HTML registers animation frames in the browser.
-        animation = replay_figure(result).to_html(
-            full_html=False, include_plotlyjs=True, auto_play=False,
-            config={"responsive": True, "displaylogo": False, "modeBarButtonsToRemove": ["sendDataToCloud"]},
-        )
-        st.iframe(
-            "<style>html,body{margin:0;overflow:hidden}.slider-labels{display:none}</style>" + animation,
-            height=570,
-        )
-        st.caption("两幅画面共用一个仿真时刻，接触与交接阶段加密取帧。星体和机构采用示意外形，质心、姿态和行程来自求解结果。")
-    with events:
-        rows = [{"事件": EVENTS[event.name], "时刻 [s]": event.time} for event in result.events]
-        if rows:
-            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-        else:
-            st.info("观察时段内未发生阶段事件。")
-
-
-st.set_page_config(page_title="卫星碰撞附着仿真器 · v3", layout="wide")
-st.title("卫星碰撞附着仿真器")
-st.caption(f"动力学模型 v3 · {MODEL_REVISION} · 默认中心正碰 · SI 单位")
 
 with st.sidebar:
     st.header("运行设置")
-    mode = st.radio("运行方式", ("单工况", "单变量扫描", "多参数批量"), key="input_mode")
-    position_mode = st.radio("初始位置设置", ("按间隙与偏差布置", "直接输入两星质心"), key="input_positions")
-    groups = active_groups(position_mode == "直接输入两星质心")
-    active_options = parameter_options(groups)
-    scan_field = scan_text = None
-    fields = []
-    if mode == "单变量扫描":
-        choices = list(active_options)
-        scan_field = st.selectbox(
-            "扫描参数", choices, index=choices.index("contact_yaw"),
-            format_func=OPTIONS.get, key="input_scan_field",
-        )
-        scan_text = st.text_area("扫描取值", "0, 10, 20", key="input_scan_values")
+    mode = st.radio("运行方式", ["单工况", "单变量扫描", "多参数批量"], key=prefix + "mode")
+    group = st.selectbox("预设组", list(PRESETS), key=prefix + "group")
+    presets = PRESETS[group]
+    chosen = (
+        st.selectbox("初始工况", list(presets), key=prefix + group) if mode != "多参数批量" else None
+    )
+    direct = (
+        st.radio("位置输入", ["直接输入两星质心", "按间隙与偏差布置"], key=prefix + "placement")
+        == "直接输入两星质心"
+    )
+    degrees = st.toggle("角速度使用 °/s", key=prefix + "degrees")
+    st.button("恢复默认参数", on_click=reset, width="stretch")
+    st.caption("预设中的捕获门限和连接锚点待标定。达到稳定指标不代表机构安全。")
     if mode == "多参数批量":
-        fields = st.multiselect(
-            "表格可变参数", list(active_options), default=["contact_yaw", "target_contact.y"],
-            format_func=OPTIONS.get, key="input_fields",
+        st.caption("每行独立覆盖公共参数，空白项沿用公共值。捕获开关填 1 或 0。")
+
+
+def adapt(values):
+    o = values.copy()
+    if not direct and "robot_position.y" in o:
+        o["initial_offset.y"] = o.pop("robot_position.y") - o.get("target_contact.y", 0.0)
+    return o
+
+
+def angular(key):
+    return degrees and key.split(".")[0] in ("target_omega", "robot_omega", "stable_spin")
+
+
+def display(o):
+    return {k: np.rad2deg(v) if angular(k) else v for k, v in o.items()}
+
+
+def si(o):
+    return {k: float(np.deg2rad(v)) if angular(k) else v for k, v in o.items()}
+
+
+opts = options(direct)
+if degrees:
+    opts = {k: v.replace("rad/s", "°/s") for k, v in opts.items()}
+base = BASELINE.copy()
+base.pop("target_normal")
+base.update(yaw=0.0, elevation=0.0)
+if not direct:
+    base["robot_position"] = None
+override = adapt(presets[chosen]) if chosen else {}
+for k, val in override.items():
+    field, _, axis = k.partition(".")
+    if axis:
+        vec = list(base[field])
+        vec[axes(vec).index(axis)] = val
+        base[field] = tuple(vec)
+    else:
+        base[field] = bool(val) if field == "enable_capture" else val
+
+
+def parameters():
+    values = {}
+    col = st.columns(2)
+    i = 0
+    for k, val in base.items():
+        if k in GROUPS:
+            section = st.expander(GROUPS[k], expanded=k == "robot_position")
+            if k == "start":
+                section.caption("积分步长、CSV 采样和动画采样独立设置。")
+            if k == "normal_exponent":
+                section.caption("调整幂次将标记自定义模型。分量容差按式（2-1）填 31 个正数或留空。")
+            col = section.columns(2)
+            i = 0
+        if k in ("yaw", "elevation"):
+            continue
+        if k == "guide_axis":
+            for j, key in enumerate(("yaw", "elevation")):
+                values[key] = col[j].number_input(opts[key], value=float(base[key]), format="%.10g")
+        if val is None or direct and k in ("initial_gap", "initial_offset"):
+            values[k] = val
+            continue
+        label = LABEL[k].replace("rad/s", "°/s") if degrees else LABEL[k]
+        with col[i % 2]:
+            if isinstance(val, tuple):
+                if val:
+                    label += " · " + ", ".join(axes(val))
+                raw = np.rad2deg(val) if angular(k) else val
+                values[k] = st.text_input(label, ", ".join(map(str, raw)))
+            elif k == "method":
+                values[k] = st.selectbox(label, ["BDF", "Radau"])
+            elif k == "enable_capture":
+                values[k] = st.checkbox(label, value=val)
+            else:
+                val = float(np.rad2deg(val) if angular(k) else val)
+                values[k] = st.number_input(
+                    label,
+                    value=val,
+                    format="%.15g",
+                    step=10.0 ** (np.floor(np.log10(abs(val))) - 1) if val else 0.001,
+                )
+        i += 1
+    return values
+
+
+def run(inputs, rows):
+    for k, v in inputs.items():
+        if isinstance(v, str) and k != "method":
+            a = numbers(v)
+            inputs[k] = tuple(np.deg2rad(a)) if angular(k) else a
+        elif angular(k):
+            inputs[k] = float(np.deg2rad(v))
+    if not rows:
+        raise ValueError("请至少提供一个工况")
+    bar = st.progress(0.0)
+    for i, case in enumerate(rows):
+        bar.progress(i / len(rows), text=f"{i+1}/{len(rows)}　{case.label}")
+        try:
+            case.result = run_reference(build_config(inputs, case.overrides))
+        except (ValueError, ArithmeticError, RuntimeError, TypeError, IndexError) as exc:
+            case.error = str(exc)
+    bar.empty()
+    st.session_state.last = (rows, inputs)
+    st.session_state.pop("archive", None)
+
+
+with st.expander("工况设置", expanded="last" not in st.session_state):
+    if mode == "单变量扫描":
+        key = st.selectbox(
+            "扫描变量",
+            list(opts),
+            index=list(opts).index("yaw"),
+            format_func=opts.get,
+            key=prefix + group + str(direct) + mode,
         )
-    st.button("恢复基准参数", on_click=reset_inputs)
-
-settings, results_tab = st.tabs(("工况设置", "仿真结果"))
-with settings:
-    with st.form("run", border=False):
-        if mode == "多参数批量":
-            st.subheader("各工况的参数覆盖")
-            st.caption("每行一个工况。参数留空时采用下方公共参数。")
-            table = case_table(fields)
-        else:
-            table = None
-        st.subheader("公共参数" if mode != "单工况" else "工况参数")
-        common = parameter_form(groups)
+        raw = st.text_input("取值（逗号或空格分隔）", "0, 5, 10", key=prefix + "scan")
+    if mode == "多参数批量":
+        data = [{"工况": name, **display(adapt(o))} for name, o in presets.items()]
+        defaults = list(dict.fromkeys(k for r in data for k in r if k != "工况"))
+        fields = st.multiselect(
+            "逐行修改的参数",
+            list(opts),
+            default=defaults,
+            format_func=opts.get,
+            key=prefix + group + str(direct) + mode,
+        )
+        table = pd.DataFrame(data).reindex(columns=["工况"] + fields)
+        for k in fields:
+            table[k] = table[k].astype(float)
+        table = st.data_editor(
+            table,
+            hide_index=True,
+            key=prefix + group + str(fields) + str(degrees),
+            num_rows="dynamic",
+            width="stretch",
+            column_config={k: st.column_config.NumberColumn(opts[k], format="%.10g") for k in fields},
+        )
+    with st.form(prefix + "settings"):
+        st.caption(
+            "向量按分量输入，惯量顺序 xx, yy, zz, xy, xz, yz。姿态四元数标量在前。法线零角指向 −X。"
+        )
+        inputs = parameters()
         submitted = st.form_submit_button("开始仿真", type="primary")
-
     if submitted:
         try:
-            cases = cases_from_input(mode, scan_field, scan_text, table)
-            run_cases(parse_common(common, groups), cases)
-        except ValueError as error:
-            st.error(f"输入有误 · {error}")
-        else:
-            st.info("计算完成，可切换到「仿真结果」查看或下载。")
+            if mode == "单工况":
+                rows = [Case(chosen, {})]
+            elif mode == "单变量扫描":
+                vals = numbers(raw)
+                if len(set(vals)) != len(vals) or len(vals) < 2:
+                    raise ValueError("至少两个不同取值")
+                rows = [Case(f"{opts[key]} = {v:g}", si({key: v})) for v in vals]
+            else:
+                rows = []
+                for i, row in enumerate(table.to_dict("records")):
+                    name = row.pop("工况")
+                    rows.append(
+                        Case(
+                            str(name) if pd.notna(name) and name else f"工况 {i+1}",
+                            si({k: v for k, v in row.items() if pd.notna(v)}),
+                        )
+                    )
+            run(inputs, rows)
+        except ValueError as exc:
+            st.error(str(exc))
 
-with results_tab:
-    if "last_run" in st.session_state:
-        show_results(*st.session_state["last_run"])
-    else:
-        st.info("运行工况后，此处显示结果。")
+if "last" not in st.session_state:
+    st.stop()
+cases, common = st.session_state.last
+st.subheader("最近一次仿真")
+st.dataframe(summary(cases), hide_index=True, width="stretch")
+if st.button("生成完整 ZIP"):
+    st.session_state.archive = case_archive(cases, common)
+if "archive" in st.session_state:
+    st.download_button("下载配置、事件和时程", st.session_state.archive, "v35.zip", "application/zip")
+good = [case for case in cases if case.result]
+if not good:
+    st.stop()
+if any(case.result.config.custom for case in good):
+    st.warning("包含自定义模型，幂次与 v3.5 报告不同。")
+idx = st.selectbox("查看工况", range(len(good)), format_func=lambda i: f"{i+1} · {good[i].label}")
+r = good[idx].result
+h = r.history
+for col, (label, value) in zip(
+    st.columns(4),
+    [
+        ("末段状态", STATUS[r.status]),
+        ("峰值串联力", f"{h.contact_force_n.max():.5g} N"),
+        ("最大压入", f"{1000*h.penetration_m.max():.4g} mm"),
+        ("最大行程", f"{1000*h.stroke_m.max():.4g} mm"),
+    ],
+):
+    col.metric(label, value)
+views = [
+    "接触与摩擦",
+    "两级缓冲",
+    "捕获与连接",
+    "相对运动",
+    "能量与守恒",
+    "事件与诊断",
+    "三维回放",
+    "工况对比",
+]
+view = st.radio("分析视图", views, horizontal=True)
+
+
+def plot(unit, **lines):
+    st.plotly_chart(history_chart(r, list(lines.items()), unit), width="stretch")
+
+
+if view == views[0]:
+    plot(
+        "N",
+        normal_force_n="法向力",
+        tangent_force_n="摩擦力",
+        contact_force_n="串联合力",
+        total_force_n="总合力",
+    )
+    plot("m", penetration_m="压入", extension_m="拉伸", gap_m="间隙")
+    plot("m/s", slip_mps="滑移", tangent_speed_mps="切向速率", normal_speed_mps="法向速度")
+elif view == views[1]:
+    plot("m", pad_m="缓冲垫 q", stroke_m="机构 s")
+    plot("m/s", pad_rate_mps="垫速率", stroke_rate_mps="机构速率")
+    plot("N", axial_n="共同载荷 Q", pad_reaction_n="垫约束", stroke_reaction_n="机构约束")
+elif view == views[2]:
+    plot("权重", B="回程 B", connection_weight="接入 λ", friction_weight="摩擦 w")
+    plot("m/s", error_rate_mps="锚点位置误差变化率")
+    plot("N", connection_force_n="连接力", contact_force_n="串联力")
+    c = r.config
+    fig = go.Figure()
+    for name, a in [
+        ("速度", h.local_speed_mps / c.capture_speed - 1),
+        ("压入", 1 - h.penetration_m / c.capture_depth),
+        ("偏差", h.tangent_offset_m / c.capture_offset - 1),
+    ]:
+        fig.add_scatter(x=h.time_s, y=a, name=name)
+    fig.add_hline(y=0)
+    st.caption(f"三项归一化余量均 ≤ 0 且接触持续 {c.capture_hold:g} s 才能捕获。")
+    st.plotly_chart(fig)
+elif view == views[3]:
+    plot("m", **{"relative_position_m_" + a: a for a in "xyz"})
+    plot("rad", relative_angle_rad="相对初态的姿态变化")
+    plot("rad/s", relative_spin_radps="相对角速率")
+    plot("N·m", robot_moment_nm="机器人力矩", target_moment_nm="目标星力矩")
+    plot("m", normal_error_m="锚点法向误差", tangent_error_m="锚点切向误差")
+elif view == views[4]:
+    plot(
+        "J",
+        mechanical_energy_j="机械能",
+        dissipated_energy_j="累计耗散",
+        switch_integral_j="接入储能变化",
+    )
+    plot(
+        "J",
+        surface_j="表面",
+        pad_j="垫",
+        buffer_j="机构",
+        tangent_j="切向",
+        attachment_j="固定装置",
+        kinetic_j="动能",
+    )
+    plot(
+        "W",
+        surface_power_w="表面",
+        pad_power_w="垫",
+        buffer_power_w="机构",
+        attachment_power_w="固定装置",
+        switch_power_w="权重变化",
+    )
+    plot("W", tangent_power_w="切向阻尼", slip_power_w="滑移", decay_power_w="衰减")
+    plot("J", energy_balance_j="能量残差")
+    plot("kg·m/s", linear_balance_kgmps="动量残差")
+    plot("N·m·s", angular_balance_nms="角动量残差")
+elif view == views[5]:
+    st.dataframe(
+        [{"事件": EVENTS.get(e.name, e.name), "时刻 s": e.time} for e in r.events], hide_index=True
+    )
+    st.dataframe(phase_summary(h), hide_index=True)
+    plot("m/s", root_residual_mps="式（2-34）残差")
+    st.caption(f"未通过唯一性充分条件的积分点数 {(~h.certified).sum()}")
+    st.dataframe(h, hide_index=True)
+elif view == views[6]:
+    st.caption(
+        "左图为惯性系，红线表示合力方向。右图沿导轨观察，黄色垫不可逆压缩后变红。外形和厚度为示意，事件附近加密取帧。"
+    )
+    st.iframe(replay_figure(r).to_html(include_plotlyjs=True, auto_play=False), height=610)
+else:
+    key = st.selectbox(
+        "叠加时程",
+        list(h.select_dtypes(include="number").columns),
+        index=list(h.select_dtypes(include="number").columns).index("contact_force_n"),
+    )
+    fig = go.Figure()
+    for case in good:
+        fig.add_scatter(
+            x=case.result.history.time_s, y=case.result.history[key], name=case.label, mode="lines"
+        )
+    fig.update_layout(xaxis_title="时间 s", yaxis_title=key)
+    st.plotly_chart(fig)

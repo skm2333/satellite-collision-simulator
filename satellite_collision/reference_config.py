@@ -1,106 +1,131 @@
-"""Configuration for the independent Chapter 2 reference solution (SI units)."""
+"""SI configuration and shared web field definitions."""
 
-from dataclasses import dataclass
-
+from dataclasses import dataclass, fields
 import numpy as np
 
+MODEL_REVISION = "20261209"
+ZERO = (0.0, 0.0, 0.0)
+I = (1.0, 0.0, 0.0, 0.0)
 
-MODEL_REVISION = "20261126"
 
-
+# Each field is followed by its display name and unit.
 @dataclass(frozen=True)
 class ReferenceConfig:
-    robot_mass: float = 10.0
-    target_mass: float = 1000.0
-    robot_inertia: tuple = (1.5, 1.9167, 1.6667)
-    target_inertia: tuple = (159.0909, 190.9091, 172.7273)
-    robot_contact: tuple = (0.62, 0.0, 0.0)
-    target_contact: tuple = (-0.48, 0.0, 0.0)
-    guide_axis: tuple = (-1.0, 0.0, 0.0)
-    target_normal: tuple = (-1.0, 0.0, 0.0)
-    initial_gap: float = 0.05
-    initial_stroke: float = 0.0
-    initial_offset: tuple = (0.0, 0.0, 0.0)  # Projected onto the initial tangent plane.
-    robot_velocity: tuple = (0.10, 0.0, 0.0)
-    target_velocity: tuple = (0.0, 0.0, 0.0)
-    robot_quaternion: tuple = (1.0, 0.0, 0.0, 0.0)
-    target_quaternion: tuple = (1.0, 0.0, 0.0, 0.0)
-    robot_omega: tuple = (0.0, 0.0, 0.0)
-    target_omega: tuple = (0.0, 0.0, 0.0)
-    normal_stiffness: float = 5000.0
-    normal_exponent: float = 1.35
-    normal_damping: float = 80.0
-    tangent_stiffness: float = 30000.0
-    tangent_damping: float = 850.0
-    friction: float = 0.35
-    tangent_decay: float = 0.03
-    buffer_stiffness: float = 40.0
-    buffer_damping: float = 35.0
-    max_stroke: float = 0.15
-    capture_speed: float = 0.045
-    capture_depth: float = 0.002
-    capture_offset: float = 0.008
-    capture_hold: float = 0.05
-    handoff_time: float = 0.05
-    translation_stiffness: float = 80.0
-    translation_damping: float = 20.0
-    rotation_stiffness: float = 18.432
-    rotation_damping: float = 4.608
-    stable_position: float = 0.002
-    stable_angle: float = 0.01
-    stable_speed: float = 0.005
-    stable_spin: float = 0.005
-    stable_hold: float = 0.50
-    duration: float = 5.0
-    method: str = "BDF"
-    max_step: float = 0.002
-    rtol: float = 1e-7
-    atol: float = 1e-9
-    root_force_tol: float = 1e-10
-    event_time_tol: float = 1e-9
-    target_position: tuple = (0.0, 0.0, 0.0)
-    robot_position: tuple | None = None  # None places the robot from the gap and offset.
-    initial_tangent_deformation: tuple = (0.0, 0.0, 0.0)  # Inertial coordinates.
+    robot_mass: float = 10.0  # 机器人质量 kg
+    target_mass: float = 1000.0  # 目标星质量 kg
+    robot_inertia: tuple = (0.1, 0.15, 0.13, 0.0, 0.0, 0.0)  # 机器人惯量 kg·m²
+    target_inertia: tuple = (390.0909, 490.9091, 422.7273, 0.0, 0.0, 0.0)  # 目标星惯量 kg·m²
+    robot_position: tuple | None = (-1.9, 0.0, 0.0)  # 机器人质心 m
+    target_position: tuple = ZERO  # 目标星质心 m
+    initial_gap: float = 0.05  # 初始间隙 m
+    initial_offset: tuple = ZERO  # 初始切向偏差 m
+    robot_velocity: tuple = (0.30, 0.0, 0.0)  # 机器人速度 m/s
+    target_velocity: tuple = ZERO  # 目标星速度 m/s
+    robot_quaternion: tuple = I  # 机器人姿态
+    target_quaternion: tuple = I  # 目标星姿态
+    robot_omega: tuple = ZERO  # 机器人角速度 rad/s
+    target_omega: tuple = ZERO  # 目标星角速度 rad/s
+    robot_contact: tuple = (0.05, 0.0, 0.0)  # 机器人表面参考点 m
+    target_contact: tuple = (-1.8, 0.0, 0.0)  # 目标面参考中心 m
+    guide_axis: tuple = (-1.0, 0.0, 0.0)  # 导轨方向
+    target_normal: tuple = (-1.0, 0.0, 0.0)  # 目标面法线
+    normal_stiffness: float = 2e6  # 表面刚度 k_e N/m^α
+    normal_damping: float = 2e5  # 表面阻尼 c_e N·s/m^(α+1)
+    tangent_stiffness: float = 200.0  # 切向刚度 k_t N/m
+    tangent_damping: float = 450.0  # 切向阻尼 c_t N·s/m
+    friction: float = 0.35  # 摩擦系数 μ
+    tangent_decay: float = 0.03  # 衰减时间 τ_r s
+    initial_tangent_deformation: tuple = ZERO  # 初始切向变形 m
+    pad_stiffness: float = 120.0  # 缓冲垫刚度 k_q N/m^γ
+    pad_base: float = 5.0  # 基础阻尼 η_q0 N·s/m
+    pad_damping: float = 30.0  # 变阻尼 c_q N·s/m^(γ+1)
+    max_pad: float = 0.005  # 压缩上限 q_max m
+    initial_pad: float = 0.0  # 初始压缩 q₀ m
+    buffer_stiffness: float = 100.0  # 机构刚度 k_s N/m
+    buffer_damping: float = 20.0  # 机构阻尼 c_s N·s/m
+    max_stroke: float = 0.05  # 行程上限 s_max m
+    initial_stroke: float = 0.0  # 初始行程 s₀ m
+    valve_time: float = 0.01  # 回程过渡 T_v s
+    enable_capture: bool = True  # 启用捕获
+    capture_speed: float = 0.045  # 总相对速度上限 m/s
+    capture_depth: float = 0.002  # 实际压入下限 m
+    capture_offset: float = 0.008  # 切向偏差上限 m
+    capture_hold: float = 0.05  # 保持时间 T_h s
+    robot_anchor: tuple = (0.05, 0.0, 0.0)  # 机器人锚点 m
+    target_anchor: tuple = (-1.8, 0.0, 0.0)  # 目标星锚点 m
+    translation_stiffness: float = 4000.0  # 连接刚度 k_a N/m
+    translation_damping: float = 1000.0  # 连接阻尼 c_a N·s/m
+    attachment_time: float = 3.0  # 接入时长 T_a s
+    start: float = 0.0  # 起始时刻 s
+    end: float = 10.0  # 终止时刻 s
+    method: str = "BDF"  # 积分器
+    max_step: float = 0.002  # 最大步长 s
+    rtol: float = 1e-7  # 相对容差
+    atol: float = 1e-9  # 绝对容差
+    constraint_tol: float = 1e-7  # 行程检查容差 m
+    event_time_tol: float = 1e-9  # 共时容差 s
+    root_tol: float = 1e-12  # 求根绝对容差 m/s
+    residual_tol: float = 1e-10  # 速率残差容差 m/s
+    output_step: float = 0.001  # 统一输出间隔 s
+    replay_step: float = 0.02  # 回放采样间隔 s
+    stable_normal: float = 0.001  # 法向误差 m
+    stable_tangent: float = 0.001  # 切向误差 m
+    stable_speed: float = 0.001  # 相对速度 m/s
+    stable_spin: float = np.pi / 1800  # 相对角速度 rad/s
+    stable_hold: float = 1.0  # 持续达标 s
+    window: float = 1.0  # 末段窗口 s
+    normal_exponent: float = 1.5  # 表面幂次 α
+    pad_exponent: float = 1.35  # 缓冲垫幂次 γ
+    mobility: float = 2 / 3  # 限速幂次
+    component_atol: tuple = ()  # 分量绝对容差
+
+    @property
+    def custom(self):
+        return (self.normal_exponent, self.pad_exponent, self.mobility) != (1.5, 1.35, 2 / 3)
 
     def __post_init__(self):
-        positive = (
-            "robot_mass", "target_mass", "normal_stiffness", "normal_exponent",
-            "tangent_stiffness", "tangent_damping", "tangent_decay",
-            "buffer_stiffness", "buffer_damping", "max_stroke", "capture_speed",
-            "capture_depth", "capture_offset", "capture_hold", "handoff_time",
-            "translation_stiffness", "rotation_stiffness",
-            "stable_position", "stable_angle", "stable_speed", "stable_spin",
-            "stable_hold", "duration", "max_step", "rtol", "atol", "root_force_tol",
-            "event_time_tol",
-        )
-        nonnegative = (
-            "initial_gap", "initial_stroke", "normal_damping",
-            "friction", "translation_damping", "rotation_damping",
-        )
-        for name in positive + nonnegative:
-            value = getattr(self, name)
-            if not np.isfinite(value) or value < 0 or (value == 0 and name in positive):
-                raise ValueError(f"Invalid {name}: {value}")
-        for name in (
-            "robot_inertia", "target_inertia", "robot_contact", "target_contact",
-            "guide_axis", "target_normal", "initial_offset", "robot_velocity",
-            "target_velocity", "robot_quaternion", "target_quaternion",
-            "robot_omega", "target_omega", "target_position", "robot_position",
-            "initial_tangent_deformation",
+        if self.end <= self.start or self.method not in ("BDF", "Radau"):
+            raise ValueError("检查起止时间和积分器")
+        if (
+            self.mobility >= 1
+            or self.initial_pad > self.max_pad
+            or self.initial_stroke > self.max_stroke
         ):
-            value = getattr(self, name)
-            if name == "robot_position" and value is None:
-                continue
-            values = np.asarray(value, dtype=float)
-            size = 4 if name.endswith("quaternion") else 3
-            if values.shape != (size,) or not np.isfinite(values).all():
-                raise ValueError(f"{name} must contain {size} finite components.")
-            if name.endswith("inertia") and np.any(values <= 0):
-                raise ValueError(f"{name} must contain positive principal moments.")
-            if name.endswith(("quaternion", "axis", "normal")) and np.linalg.norm(values) <= 1e-15:
-                raise ValueError(f"{name} must be nonzero.")
-            object.__setattr__(self, name, tuple(values))
-        if self.method not in ("BDF", "Radau"):
-            raise ValueError("method must be BDF or Radau.")
-        if self.initial_stroke > self.max_stroke:
-            raise ValueError("Initial stroke cannot exceed the maximum stroke.")
+            raise ValueError("限速幂次须在 (0,1)，初始行程不能超过上限")
+        nonnegative = "initial_pad initial_stroke normal_damping friction pad_damping buffer_stiffness translation_stiffness translation_damping".split()
+        for f in fields(self):
+            k = f.name
+            v = getattr(self, k)
+            if f.type is float:
+                if not np.isfinite(v) or (
+                    k not in ("start", "end", "initial_gap")
+                    and (v < 0 or v == 0 and k not in nonnegative)
+                ):
+                    raise ValueError(f"参数越界 {k}")
+            elif k == "enable_capture":
+                if not isinstance(v, bool):
+                    raise ValueError(k)
+            elif k != "method" and not (k == "robot_position" and v is None):
+                a = np.asarray(v, float)
+                if not np.isfinite(a).all():
+                    raise ValueError(k)
+                if k.endswith("inertia"):
+                    if a.shape == (3, 3) and np.allclose(a, a.T, rtol=0, atol=1e-12):
+                        a = a[[0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]]
+                    if a.shape == (3,):
+                        a = np.r_[a, 0.0, 0.0, 0.0]
+                    if a.shape != (6,) or min(np.linalg.eigvalsh(inertia(a))) <= 0:
+                        raise ValueError(k + " 必须对称正定")
+                elif k == "component_atol":
+                    if a.shape not in ((0,), (31,)) or np.any(a <= 0):
+                        raise ValueError("分量容差需填31个正数或留空")
+                elif a.shape != ((4,) if "quaternion" in k else (3,)) or (
+                    k.endswith(("quaternion", "normal", "axis")) and np.linalg.norm(a) < 1e-14
+                ):
+                    raise ValueError(k + " 维度或方向无效")
+                object.__setattr__(self, k, tuple(a.tolist()))
+
+
+def inertia(a):
+    x, y, z, b, d, e = a
+    return np.array([[x, b, d], [b, y, e], [d, e, z]])
