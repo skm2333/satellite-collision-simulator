@@ -20,9 +20,7 @@ from pathlib import Path
 STATUS = {
     "not_captured": "未捕获",
     "engaging": "固定装置接入中",
-    "insufficient": "连接保持 · 观测不足",
-    "unstable": "末段未持续达标",
-    "stable_safety_unverified": "末段达标 · 安全边界未验证",
+    "connected": "连接保持",
 }
 EVENTS = dict(
     contact_start="开始接触",
@@ -32,8 +30,6 @@ EVENTS = dict(
     capture="捕获",
     valve_complete="回程过渡完成",
     attachment_complete="固定装置完全接入",
-    stable="持续达标",
-    stability_lost="失去稳定",
     stroke_upper="机构压缩止挡",
     stroke_lower="机构零位",
     stroke_zero="机构越过零位",
@@ -83,21 +79,18 @@ def summary(cases):
             row.update(状态="计算失败", 错误=case.error)
             continue
         h = r.history
-        tail = h[h.time_s >= r.config.end - r.config.window]
         row.update(状态=STATUS[r.status], 模型="自定义" if r.config.custom else "v3.5")
         row.update(
             {
                 EVENTS[k] + " s": first_event(r, k)
-                for k in ("contact_start", "capture", "attachment_complete", "stable")
+                for k in ("contact_start", "capture", "attachment_complete")
             }
         )
         row.update(measures(h))
         row["最大线动量残差 kg·m/s"] = h.linear_balance_kgmps.max()
         row["最大角动量残差 N·m·s"] = h.angular_balance_nms.max()
         row["最大速率残差 m/s"] = h.root_residual_mps.abs().max()
-        row["末段最大锚点误差 m"] = tail.loc[tail.bonded, "position_error_m"].max()
         row["最大能量残差 J"] = h.energy_balance_j.abs().max()
-        row["末段最大相对角速度 rad/s"] = tail.relative_spin_radps.max()
     return pd.DataFrame(rows)
 
 
@@ -195,7 +188,7 @@ def history_chart(result, columns, y_label, scale=1.0):
             mode="lines",
             line=dict(color=color, width=2),
         )
-    for key in ("contact_start", "capture", "attachment_complete", "stable"):
+    for key in ("contact_start", "capture", "attachment_complete"):
         time = first_event(result, key)
         if time is not None:
             figure.add_vline(x=time, line_width=1, line_dash="dot", line_color="#7b8591")

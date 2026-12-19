@@ -61,12 +61,6 @@ LABEL = {
     "residual_tol": "速率残差容差 m/s",
     "output_step": "统一输出间隔 s",
     "replay_step": "回放采样间隔 s",
-    "stable_normal": "法向误差 m",
-    "stable_tangent": "切向误差 m",
-    "stable_speed": "相对速度 m/s",
-    "stable_spin": "相对角速度 rad/s",
-    "stable_hold": "持续达标 s",
-    "window": "末段窗口 s",
     "normal_exponent": "表面幂次 α",
     "pad_exponent": "缓冲垫幂次 γ",
     "mobility": "限速幂次",
@@ -82,7 +76,6 @@ GROUPS = {
     "enable_capture": "捕获判据",
     "robot_anchor": "固定装置",
     "start": "数值积分与输出",
-    "stable_normal": "稳定评价",
     "normal_exponent": "高级 · 模型幂次与分量容差",
 }
 PRESETS = {

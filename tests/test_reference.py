@@ -68,19 +68,25 @@ class PhysicsTests(TestCase):
         self.assertLess(h.linear_balance_kgmps.max(), 1e-9)
         self.assertLess(h.energy_balance_j.abs().max(), 1e-5)
 
+    def test_engaging(self):
+        r = run_reference(ReferenceConfig(end=0.4))
+        self.assertEqual(r.status, "engaging")
+        self.assertEqual(r.history.phase.iloc[-1], "E")
+
     def test_capture(self):
         for tv in (0.01, 0.05, 0.08):
             c = ReferenceConfig(
                 valve_time=tv,
                 attachment_time=0.05,
                 end=0.55,
-                stable_hold=0.05,
                 target_anchor=(-1.8, 0.02, 0),
                 robot_anchor=(0.05, 0.01, 0),
                 target_omega=(0, 0, 0.001)
             )
             r = run_reference(c)
             ev = {e.name: e.time for e in r.events}
+            self.assertEqual(r.status, "connected")
+            self.assertEqual(r.history.phase.iloc[-1], "H")
             self.assertEqual(ev["capture"], ev["normal_zero"])
             self.assertAlmostEqual(ev["valve_complete"] - ev["capture"], tv)
             self.assertAlmostEqual(ev["attachment_complete"] - ev["capture"], 0.05)

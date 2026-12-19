@@ -3,7 +3,7 @@
 from dataclasses import dataclass, fields
 import numpy as np
 
-MODEL_REVISION = "20261209-interface-zero-v1"
+MODEL_REVISION = "20261209-eq37-v2"
 ZERO = (0.0, 0.0, 0.0)
 I = (1.0, 0.0, 0.0, 0.0)
 
@@ -65,12 +65,6 @@ class ReferenceConfig:
     residual_tol: float = 1e-10  # 速率残差容差 m/s
     output_step: float = 0.001  # 统一输出间隔 s
     replay_step: float = 0.02  # 回放采样间隔 s
-    stable_normal: float = 0.001  # 法向误差 m
-    stable_tangent: float = 0.001  # 切向误差 m
-    stable_speed: float = 0.001  # 相对速度 m/s
-    stable_spin: float = np.pi / 1800  # 相对角速度 rad/s
-    stable_hold: float = 1.0  # 持续达标 s
-    window: float = 1.0  # 末段窗口 s
     normal_exponent: float = 1.5  # 表面幂次 α
     pad_exponent: float = 1.35  # 缓冲垫幂次 γ
     mobility: float = 2 / 3  # 限速幂次

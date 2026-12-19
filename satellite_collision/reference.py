@@ -8,7 +8,7 @@ from scipy.spatial.transform import Rotation
 import numpy as np
 import pandas as pd
 from .reference_config import ReferenceConfig, MODEL_REVISION
-from .integration import integrate, Event
+from .integration import integrate
 from .dynamics import R, A, V, W, T, D, U, H, S, P, POWER, cross, norm, quat_normalize
 
 
@@ -26,7 +26,7 @@ class ReferenceResult:
         times = np.r_[times[times < c.end - 1e-13], c.end]
         out = {}
         for k, s in h.items():
-            if k in ("phase", "locked", "bonded", "certified", "stable_gate"):
+            if k in ("phase", "locked", "bonded", "certified"):
                 out[k] = s.to_numpy()[h.time_s.searchsorted(times, side="right") - 1]
             else:
                 out[k] = np.interp(times, h.time_s, s)
@@ -56,23 +56,12 @@ def diagnostic(v, m):
     et = norm(v.err - en * m.n)
     spin = g.wr - g.wt
     rate = norm(g.rate)
-    stable = (
-        v.lam >= 1
-        and max(
-            abs(en) / c.stable_normal,
-            et / c.stable_tangent,
-            rate / c.stable_speed,
-            norm(spin) / c.stable_spin,
-        )
-        <= 1
-    )
     phase = ("H" if v.lam >= 1 else "E") if v.bond else ("A" if m.free else "C")
     row = dict(
         time_s=v.time,
         phase=phase,
         bonded=v.bond,
         locked=v.locked,
-        stable_gate=bool(stable),
         B=v.B,
         connection_weight=v.lam,
         friction_weight=1 - v.lam,
@@ -188,32 +177,7 @@ def run_reference(config=None):
     )
     h["stroke_balance_n"] = h.axial_n - h.stroke_elastic_n - h.stroke_damping_n - h.stroke_reaction_n
     h["pad_balance_n"] = h.axial_n - h.pad_elastic_n - h.pad_damping_n - h.pad_reaction_n
-    start = None
-    stable = False
-    for t, ok in zip(h.time_s, h.stable_gate):
-        if not ok:
-            if stable:
-                events.append(Event("stability_lost", t))
-            stable = False
-            start = None
-        elif start is None:
-            start = t
-        elif not stable and t - start >= c.stable_hold:
-            stable = True
-            events.append(Event("stable", start + c.stable_hold))
-    status = (
-        "not_captured"
-        if m.tc is None
-        else (
-            "engaging"
-            if v.lam < 1
-            else (
-                "insufficient"
-                if c.end - m.tc - c.attachment_time < c.stable_hold
-                else "stable_safety_unverified" if stable else "unstable"
-            )
-        )
-    )
+    status = {"E": "engaging", "H": "connected"}.get(h.phase.iloc[-1], "not_captured")
     return ReferenceResult(c, h, tuple(sorted(events, key=lambda e: e.time)), status)
 
 

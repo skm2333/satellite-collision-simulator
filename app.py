@@ -16,10 +16,11 @@ from results import (
     replay_figure,
 )
 from satellite_collision.reference import run_reference
+from satellite_collision.reference_config import MODEL_REVISION
 
 st.set_page_config(page_title="卫星碰撞与连接 · v3.5", layout="wide")
 st.title("卫星碰撞与连接")
-st.caption("Python 数值参考解　/　v3.5 · 界面过零试算版　/　SI 单位　/　默认中心正碰")
+st.caption(f"Python 数值参考解　/　v3.5 · {MODEL_REVISION}　/　SI 单位　/　默认中心正碰")
 
 
 def reset():
@@ -45,7 +46,7 @@ with st.sidebar:
     )
     degrees = st.toggle("角速度使用 °/s", key=prefix + "degrees")
     st.button("恢复默认参数", on_click=reset, width="stretch")
-    st.caption("预设中的捕获门限和连接锚点待标定。达到稳定指标不代表机构安全。")
+    st.caption("预设中的捕获门限和连接锚点待标定。固定装置完全接入后，两星仍可发生相对运动。")
     if mode == "多参数批量":
         st.caption("每行独立覆盖公共参数，空白项沿用公共值。捕获开关填 1 或 0。")
 
@@ -58,7 +59,7 @@ def adapt(values):
 
 
 def angular(key):
-    return degrees and key.split(".")[0] in ("target_omega", "robot_omega", "stable_spin")
+    return degrees and key.split(".")[0] in ("target_omega", "robot_omega")
 
 
 def display(o):
@@ -150,6 +151,7 @@ def run(inputs, rows):
             case.error = str(exc)
     bar.empty()
     st.session_state.last = (rows, inputs)
+    st.session_state.result_revision = MODEL_REVISION
     st.session_state.pop("archive", None)
 
 
@@ -216,8 +218,8 @@ with st.expander("工况设置", expanded="last" not in st.session_state):
 if "last" not in st.session_state:
     st.stop()
 cases, common = st.session_state.last
-if "capture_tangent_speed" not in common:
-    st.info("上次结果使用旧捕获判据。请重新运行工况以查看界面过零试算结果。")
+if st.session_state.get("result_revision") != MODEL_REVISION:
+    st.info("上次结果来自其他模型修订，请重新运行工况。")
     st.stop()
 st.subheader("最近一次仿真")
 st.dataframe(summary(cases), hide_index=True, width="stretch")
@@ -236,7 +238,7 @@ h = r.history
 for col, (label, value) in zip(
     st.columns(4),
     [
-        ("末段状态", STATUS[r.status]),
+        ("终止时刻状态", STATUS[r.status]),
         ("峰值串联力", f"{h.contact_force_n.max():.5g} N"),
         ("最大压入", f"{1000*h.penetration_m.max():.4g} mm"),
         ("最大行程", f"{1000*h.stroke_m.max():.4g} mm"),
