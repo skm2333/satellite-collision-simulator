@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
+from experiments.metrics import evaluate
 from replay import replay_figure
 from satellite_collision.reference import ReferenceResult
 from satellite_collision.reference_config import MODEL_REVISION
@@ -87,6 +88,7 @@ def summary(cases):
             }
         )
         row.update(measures(h))
+        row.update(evaluate(r))
         row["最大线动量残差 kg·m/s"] = h.linear_balance_kgmps.max()
         row["最大角动量残差 N·m·s"] = h.angular_balance_nms.max()
         row["最大速率残差 m/s"] = h.root_residual_mps.abs().max()

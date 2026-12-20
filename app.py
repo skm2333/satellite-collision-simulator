@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 import plotly.graph_objects as go
+from experiments import workbench
 from case_inputs import BASELINE, GROUPS, PRESETS, LABEL, options, axes, numbers, build_config
 from results import (
     Case,
@@ -34,17 +35,28 @@ prefix = str(st.session_state.get("generation", 0)) + "_"
 
 with st.sidebar:
     st.header("运行设置")
-    mode = st.radio("运行方式", ["单工况", "单变量扫描", "多参数批量"], key=prefix + "mode")
-    group = st.selectbox("预设组", list(PRESETS), key=prefix + "group")
-    presets = PRESETS[group]
-    chosen = (
-        st.selectbox("初始工况", list(presets), key=prefix + group) if mode != "多参数批量" else None
+    mode = st.radio(
+        "运行方式",
+        ["单工况", "单变量扫描", "多参数批量", "正式工况与扫描", "实验记录"],
+        key=prefix + "mode",
     )
-    direct = (
-        st.radio("位置输入", ["直接输入两星质心", "按间隙与偏差布置"], key=prefix + "placement")
-        == "直接输入两星质心"
-    )
-    degrees = st.toggle("角速度使用 °/s", key=prefix + "degrees")
+    formal = mode in ("正式工况与扫描", "实验记录")
+    if formal:
+        group, chosen, direct, degrees = "正式", None, False, False
+        st.caption("正式方案按初始间隙和切向偏差布置，角速度采用 rad/s。")
+    else:
+        group = st.selectbox("预设组", list(PRESETS), key=prefix + "group")
+        presets = PRESETS[group]
+        chosen = (
+            st.selectbox("初始工况", list(presets), key=prefix + group)
+            if mode != "多参数批量"
+            else None
+        )
+        direct = (
+            st.radio("位置输入", ["直接输入两星质心", "按间隙与偏差布置"], key=prefix + "placement")
+            == "直接输入两星质心"
+        )
+        degrees = st.toggle("角速度使用 °/s", key=prefix + "degrees")
     st.button("恢复默认参数", on_click=reset, width="stretch")
     st.caption("预设中的捕获门限和连接锚点待标定。固定装置完全接入后，两星仍可发生相对运动。")
     if mode == "多参数批量":
@@ -133,13 +145,18 @@ def parameters():
     return values
 
 
-def run(inputs, rows):
+def convert_inputs(inputs):
     for k, v in inputs.items():
         if isinstance(v, str) and k != "method":
             a = numbers(v)
             inputs[k] = tuple(np.deg2rad(a)) if angular(k) else a
         elif angular(k):
             inputs[k] = float(np.deg2rad(v))
+    return inputs
+
+
+def run(inputs, rows):
+    convert_inputs(inputs)
     if not rows:
         raise ValueError("请至少提供一个工况")
     bar = st.progress(0.0)
@@ -155,65 +172,78 @@ def run(inputs, rows):
     st.session_state.pop("archive", None)
 
 
-with st.expander("工况设置", expanded="last" not in st.session_state):
-    if mode == "单变量扫描":
-        key = st.selectbox(
-            "扫描变量",
-            list(opts),
-            index=list(opts).index("yaw"),
-            format_func=opts.get,
-            key=prefix + group + str(direct) + mode,
-        )
-        raw = st.text_input("取值（逗号或空格分隔）", "0, 5, 10", key=prefix + "scan")
-    if mode == "多参数批量":
-        data = [{"工况": name, **display(adapt(o))} for name, o in presets.items()]
-        defaults = list(dict.fromkeys(k for r in data for k in r if k != "工况"))
-        fields = st.multiselect(
-            "逐行修改的参数",
-            list(opts),
-            default=defaults,
-            format_func=opts.get,
-            key=prefix + group + str(direct) + mode,
-        )
-        table = pd.DataFrame(data).reindex(columns=["工况"] + fields)
-        for k in fields:
-            table[k] = table[k].astype(float)
-        table = st.data_editor(
-            table,
-            hide_index=True,
-            key=prefix + group + str(fields) + str(degrees),
-            num_rows="dynamic",
-            width="stretch",
-            column_config={k: st.column_config.NumberColumn(opts[k], format="%.10g") for k in fields},
-        )
-    with st.form(prefix + "settings"):
-        st.caption(
-            "向量按分量输入，惯量顺序 xx, yy, zz, xy, xz, yz。姿态四元数标量在前。法线零角指向 −X。"
-        )
-        inputs = parameters()
-        submitted = st.form_submit_button("开始仿真", type="primary")
-    if submitted:
+if formal:
+    if mode == "正式工况与扫描":
+        with st.expander("公共参数 · 各工况仅覆盖指定字段"):
+            inputs = parameters()
         try:
-            if mode == "单工况":
-                rows = [Case(chosen, {})]
-            elif mode == "单变量扫描":
-                vals = numbers(raw)
-                if len(set(vals)) != len(vals) or len(vals) < 2:
-                    raise ValueError("至少两个不同取值")
-                rows = [Case(f"{opts[key]} = {v:g}", si({key: v})) for v in vals]
-            else:
-                rows = []
-                for i, row in enumerate(table.to_dict("records")):
-                    name = row.pop("工况")
-                    rows.append(
-                        Case(
-                            str(name) if pd.notna(name) and name else f"工况 {i+1}",
-                            si({k: v for k, v in row.items() if pd.notna(v)}),
-                        )
-                    )
-            run(inputs, rows)
-        except ValueError as exc:
+            workbench.editor(convert_inputs(inputs))
+        except (ValueError, IndexError) as exc:
             st.error(str(exc))
+    if not workbench.history():
+        st.stop()
+else:
+    with st.expander("工况设置", expanded="last" not in st.session_state):
+        if mode == "单变量扫描":
+            key = st.selectbox(
+                "扫描变量",
+                list(opts),
+                index=list(opts).index("yaw"),
+                format_func=opts.get,
+                key=prefix + group + str(direct) + mode,
+            )
+            raw = st.text_input("取值（逗号或空格分隔）", "0, 5, 10", key=prefix + "scan")
+        if mode == "多参数批量":
+            data = [{"工况": name, **display(adapt(o))} for name, o in presets.items()]
+            defaults = list(dict.fromkeys(k for r in data for k in r if k != "工况"))
+            fields = st.multiselect(
+                "逐行修改的参数",
+                list(opts),
+                default=defaults,
+                format_func=opts.get,
+                key=prefix + group + str(direct) + mode,
+            )
+            table = pd.DataFrame(data).reindex(columns=["工况"] + fields)
+            for k in fields:
+                table[k] = table[k].astype(float)
+            table = st.data_editor(
+                table,
+                hide_index=True,
+                key=prefix + group + str(fields) + str(degrees),
+                num_rows="dynamic",
+                width="stretch",
+                column_config={
+                    k: st.column_config.NumberColumn(opts[k], format="%.10g") for k in fields
+                },
+            )
+        with st.form(prefix + "settings"):
+            st.caption(
+                "向量按分量输入，惯量顺序 xx, yy, zz, xy, xz, yz。姿态四元数标量在前。法线零角指向 −X。"
+            )
+            inputs = parameters()
+            submitted = st.form_submit_button("开始仿真", type="primary")
+        if submitted:
+            try:
+                if mode == "单工况":
+                    rows = [Case(chosen, {})]
+                elif mode == "单变量扫描":
+                    vals = numbers(raw)
+                    if len(set(vals)) != len(vals) or len(vals) < 2:
+                        raise ValueError("至少两个不同取值")
+                    rows = [Case(f"{opts[key]} = {v:g}", si({key: v})) for v in vals]
+                else:
+                    rows = []
+                    for i, row in enumerate(table.to_dict("records")):
+                        name = row.pop("工况")
+                        rows.append(
+                            Case(
+                                str(name) if pd.notna(name) and name else f"工况 {i+1}",
+                                si({k: v for k, v in row.items() if pd.notna(v)}),
+                            )
+                        )
+                run(inputs, rows)
+            except ValueError as exc:
+                st.error(str(exc))
 
 if "last" not in st.session_state:
     st.stop()
@@ -221,12 +251,16 @@ cases, common = st.session_state.last
 if st.session_state.get("result_revision") != MODEL_REVISION:
     st.info("上次结果来自其他模型修订，请重新运行工况。")
     st.stop()
-st.subheader("最近一次仿真")
+st.subheader("已载入时程" if formal else "最近一次仿真")
 st.dataframe(summary(cases), hide_index=True, width="stretch")
 if st.button("生成完整 ZIP"):
     st.session_state.archive = case_archive(cases, common)
 if "archive" in st.session_state:
-    st.download_button("下载配置、事件和时程", st.session_state.archive, "v35.zip", "application/zip")
+    st.download_button(
+        "下载配置、事件和时程", st.session_state.archive, "v35.zip", "application/zip"
+    )
+if mode == "单变量扫描":
+    workbench.charts(summary(cases), list(cases[0].overrides))
 good = [case for case in cases if case.result]
 if not good:
     st.stop()
@@ -282,7 +316,9 @@ elif view == views[2]:
     plot("N", connection_force_n="连接力", contact_force_n="串联力")
     c = r.config
     if c.enable_capture:
-        st.caption(f"界面法向速度由负转正时，间隙 ≤ 0 且切向速率 < {c.capture_tangent_speed:g} m/s 即捕获。")
+        st.caption(
+            f"界面法向速度由负转正时，间隙 ≤ 0 且切向速率 < {c.capture_tangent_speed:g} m/s 即捕获。"
+        )
     else:
         st.caption("此工况已关闭捕获。")
     fig = go.Figure()
@@ -296,7 +332,10 @@ elif view == views[2]:
     fig.update_layout(xaxis_title="时间 [s]", yaxis_title="速度 [m/s]", hovermode="x unified")
     st.plotly_chart(fig)
     if crossings:
-        checks = h.loc[h.time_s.isin(crossings), ["time_s", "gap_m", "normal_speed_mps", "tangent_speed_mps", "bonded"]].copy()
+        checks = h.loc[
+            h.time_s.isin(crossings),
+            ["time_s", "gap_m", "normal_speed_mps", "tangent_speed_mps", "bonded"],
+        ].copy()
         checks.columns = ["时刻 s", "间隙 m", "法向速度 m/s", "切向速率 m/s", "已捕获"]
         st.dataframe(checks, hide_index=True)
     elif c.enable_capture:
