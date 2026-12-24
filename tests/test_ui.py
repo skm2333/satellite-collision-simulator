@@ -4,6 +4,27 @@ from streamlit.testing.v1 import AppTest
 
 
 class Workbench(TestCase):
+    def test_stability_view(self):
+        a = AppTest.from_file(
+            str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60
+        ).run()
+        next(t for t in a.toggle if "角速度使用" in t.label).set_value(True).run()
+        def field(prefix):
+            return next(n for n in a.number_input if n.label.startswith(prefix))
+
+        self.assertAlmostEqual(field("相对角速率上限").value, 0.1)
+        for label, value in [("终止", .6), ("接入时长", .05), ("最短持续", .1),
+                             ("连接变形速率上限", 1.), ("法向位置偏差上限", 1.)]:
+            field(label).set_value(value)
+        next(btn for btn in a.button if btn.label == "开始仿真").click().run()
+        self.assertFalse(a.exception)
+        self.assertEqual(a.dataframe[0].value["稳定连接"].iloc[0], 1)
+        next(w for w in a.radio if w.label == "分析视图").set_value("捕获与连接").run()
+        self.assertFalse(a.exception)
+        table = next(t.value for t in a.dataframe if "终点达标" in t.value)
+        self.assertEqual(len(table), 4)
+        self.assertEqual(table["上限"].iloc[-1], "0.1")
+
     def test_web(self):
         a = AppTest.from_file(
             str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=60

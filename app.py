@@ -71,7 +71,7 @@ def adapt(values):
 
 
 def angular(key):
-    return degrees and key.split(".")[0] in ("target_omega", "robot_omega")
+    return degrees and key.split(".")[0] in ("target_omega", "robot_omega", "stable_spin_tol")
 
 
 def display(o):
@@ -279,6 +279,15 @@ for col, (label, value) in zip(
     ],
 ):
     col.metric(label, value)
+stability = r.stability
+stable_label = "已达标" if stability.stable else "未达标"
+if r.status != "connected":
+    stable_label = "未进入连接保持阶段"
+st.write(
+    f"**稳定连接**　{stable_label}　　"
+    f"稳定时刻　{f'{stability.stable_time_s:.6f} s' if stability.stable else '—'}　　"
+    f"末段连续达标　{stability.final_duration_s:.6f} s / 要求 {r.config.stable_duration:g} s"
+)
 views = [
     "接触与摩擦",
     "两级缓冲",
@@ -311,10 +320,24 @@ elif view == views[1]:
     plot("m/s", pad_rate_mps="垫速率", stroke_rate_mps="机构速率")
     plot("N", axial_n="共同载荷 Q", pad_reaction_n="垫约束", stroke_reaction_n="机构约束")
 elif view == views[2]:
+    c = r.config
+    st.caption("固定装置完全接入后，四项指标须同时达标并持续至仿真结束。稳定时刻取末段连续达标的起点。")
+    if r.status == "connected":
+        last = h.iloc[-1]
+        checks = [
+            ("法向偏差绝对值", abs(last.normal_error_m), c.stable_normal_tol, 1000, "mm"),
+            ("切向偏差", last.tangent_error_m, c.stable_tangent_tol, 1000, "mm"),
+            ("连接变形速率", last.error_rate_mps, c.stable_speed_tol, 1000, "mm/s"),
+            ("相对角速率", last.relative_spin_radps, c.stable_spin_tol, 180 / np.pi, "°/s"),
+        ]
+        st.dataframe(pd.DataFrame([
+            {"指标": label, "终值": f"{value * scale:.6g}", "上限": f"{limit * scale:.6g}",
+             "单位": unit, "终点达标": "是" if value <= limit else "否"}
+            for label, value, limit, scale, unit in checks
+        ]), hide_index=True, width="stretch")
     plot("权重", B="回程 B", connection_weight="接入 λ", friction_weight="摩擦 w")
     plot("m/s", error_rate_mps="锚点位置误差变化率")
     plot("N", connection_force_n="连接力", contact_force_n="串联力")
-    c = r.config
     if c.enable_capture:
         st.caption(
             f"界面法向速度由负转正时，间隙 ≤ 0 且切向速率 < {c.capture_tangent_speed:g} m/s 即捕获。"

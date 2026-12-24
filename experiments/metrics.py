@@ -39,10 +39,14 @@ def evaluate(result):
         if np.isfinite(tc)
         else "终点仍接触" if contact[-1] else "已分离" if np.isfinite(touch) else "无接触"
     )
+    stability = result.stability
     out = {
         "接触结果": state,
         "捕获": int(np.isfinite(tc)),
         "进入连接保持": int(np.isfinite(join)),
+        "稳定连接": int(stability.stable),
+        "稳定连接时刻 s": stability.stable_time_s if stability.stable else np.nan,
+        "末段连续达标时长 s": stability.final_duration_s,
         "捕获历时 s": tc - touch,
         "首次分离 s": events.get("contact_end", np.nan),
         "首次触限 s": events.get("stroke_upper", np.nan),

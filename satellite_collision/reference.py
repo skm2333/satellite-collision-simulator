@@ -12,12 +12,43 @@ from .integration import integrate
 from .dynamics import R, A, V, W, T, D, U, H, S, P, POWER, cross, norm, quat_normalize
 
 
+@dataclass(frozen=True)
+class Stability:
+    stable: bool
+    stable_time_s: float | None
+    final_duration_s: float
+
+
+def assess_stability(h, c):
+    """Section 2.8.3, eq. (2-47a). Only the final run of accepted H samples counts."""
+    ok = (
+        h.phase.eq("H")
+        & (h.normal_error_m.abs() <= c.stable_normal_tol)
+        & (h.tangent_error_m <= c.stable_tangent_tol)
+        & (h.error_rate_mps <= c.stable_speed_tol)
+        & (h.relative_spin_radps <= c.stable_spin_tol)
+    ).to_numpy()
+    if not ok[-1]:
+        return Stability(False, None, 0.0)
+    outside = np.flatnonzero(~ok)
+    first = int(outside[-1] + 1) if outside.size else 0
+    start = float(h.time_s.iloc[first])
+    end = float(h.time_s.iloc[-1])
+    duration = end - start
+    stable = duration >= c.stable_duration
+    return Stability(stable, start if stable else None, duration)
+
+
 @dataclass
 class ReferenceResult:
     config: ReferenceConfig
     history: pd.DataFrame
     events: tuple
     status: str
+
+    @property
+    def stability(self):
+        return assess_stability(self.history, self.config)
 
     def uniform(self):
         h = self.history
@@ -221,6 +252,7 @@ def main():
             dict(
                 model_revision=MODEL_REVISION,
                 status=r.status,
+                stability=asdict(r.stability),
                 events=[asdict(e) for e in r.events],
                 peak_n=r.history.contact_force_n.max(),
                 energy_error_j=r.history.energy_balance_j.abs().max(),

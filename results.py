@@ -144,6 +144,7 @@ def case_archive(cases, common):
             if result:
                 manifest.update(
                     config=asdict(result.config),
+                    stability=asdict(result.stability),
                     custom=result.config.custom,
                     frame="SI; position, velocity, force, moment in I; spins in body; anchor error in T; quaternion wxyz body to I",
                     normalized={

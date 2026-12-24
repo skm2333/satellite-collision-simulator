@@ -3,7 +3,7 @@
 from dataclasses import dataclass, fields
 import numpy as np
 
-MODEL_REVISION = "20261209-eq37-v2"
+MODEL_REVISION = "20261223-eq47a-v1"
 ZERO = (0.0, 0.0, 0.0)
 I = (1.0, 0.0, 0.0, 0.0)
 
@@ -53,6 +53,11 @@ class ReferenceConfig:
     translation_stiffness: float = 4000.0  # 连接刚度 k_a N/m
     translation_damping: float = 1000.0  # 连接阻尼 c_a N·s/m
     attachment_time: float = 3.0  # 接入时长 T_a s
+    stable_normal_tol: float = 0.0012
+    stable_tangent_tol: float = 0.001
+    stable_speed_tol: float = 0.001
+    stable_spin_tol: float = 0.0017453292519943296  # 0.1 deg/s
+    stable_duration: float = 1.0
     start: float = 0.0  # 起始时刻 s
     end: float = 10.0  # 终止时刻 s
     method: str = "BDF"  # 积分器
@@ -83,7 +88,7 @@ class ReferenceConfig:
             or self.initial_stroke > self.max_stroke
         ):
             raise ValueError("限速幂次须在 (0,1)，初始行程不能超过上限")
-        nonnegative = "initial_pad initial_stroke normal_damping friction pad_damping buffer_stiffness translation_stiffness translation_damping".split()
+        nonnegative = "stable_normal_tol stable_tangent_tol stable_speed_tol stable_spin_tol initial_pad initial_stroke normal_damping friction pad_damping buffer_stiffness translation_stiffness translation_damping".split()
         for f in fields(self):
             k = f.name
             v = getattr(self, k)
